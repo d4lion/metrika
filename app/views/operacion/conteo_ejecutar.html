@@ -3,211 +3,583 @@
 {% block header_title %}{{ conteo.titulo }}{% endblock %}
 
 {% block header_actions %}
-<a href="/conteos" class="btn btn-ghost">← Volver</a>
+<a href="/conteos" class="btn btn-ghost" style="min-height:44px;">← Volver a Jornadas</a>
 {% endblock %}
 
 {% block content %}
-{% set pct = ((resumen.total - resumen.pendientes) * 100 // resumen.total) if resumen.total > 0 else 0 %}
-{% set editable = conteo.estado in ['PENDIENTE', 'EN_PROGRESO'] %}
-
 <script>
-window.__CONTEO_DATA = {
-    ubicaciones: {{ todas_ubicaciones_json | tojson }},
-    seriales: {{ seriales_sugerencia_json | tojson }}
+window.__JORNADA_INIT = {
+    conteoId: {{ conteo.id }},
+    conteoEstado: {{ conteo.estado | tojson }},
+    ubicaciones: {{ jornada_ubicaciones_json | tojson }},
+    catalogoSeriales: {{ seriales_catalogo_json | tojson }},
+    desde: {{ desde | tojson }},
+    hasta: {{ hasta | tojson }}
 };
 
-function rutaNavState() {
-    return {
-        irQuery: '',
-        irOpen: false,
-        desdeQuery: {{ desde | tojson }},
-        desdeOpen: false,
-        hastaQuery: {{ hasta | tojson }},
-        hastaOpen: false,
-        filterUbic(q) {
-            const s = (q || '').trim().toLowerCase().replace(/-/g, '');
-            if (!s) return window.__CONTEO_DATA.ubicaciones.slice(0, 15);
-            return window.__CONTEO_DATA.ubicaciones.filter(u =>
-                u.codigo_normalizado.toLowerCase().includes(s) || u.codigo.toLowerCase().includes(s)
-            ).slice(0, 15);
-        },
-        saltarA(u) {
-            this.irQuery = u.codigo;
-            this.irOpen = false;
-            const el = document.getElementById('ubic-' + u.codigo_normalizado);
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                el.style.borderColor = 'var(--accent)';
-                setTimeout(() => { el.style.borderColor = ''; }, 1800);
-            }
+function playBeep(type) {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        if (type === 'ok') {
+            osc.frequency.value = 880;
+            gain.gain.setValueAtTime(0.08, ctx.currentTime);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.09);
+        } else {
+            osc.frequency.value = 240;
+            gain.gain.setValueAtTime(0.12, ctx.currentTime);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.22);
         }
-    };
+    } catch (_) {}
 }
 
-function cardScannerState(ubicNorm, ubicCodigo) {
+function jornadaApp() {
     return {
-        ubicNorm: ubicNorm,
-        ubicCodigo: ubicCodigo,
-        q: '',
-        open: false,
-        elegido: null,
-        filterItems(query) {
-            const tokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        conteoId: window.__JORNADA_INIT.conteoId,
+        conteoEstado: window.__JORNADA_INIT.conteoEstado,
+        ubicaciones: window.__JORNADA_INIT.ubicaciones,
+        activeIndex: 0,
+        ubicSearch: '',
+        filtroDesde: window.__JORNADA_INIT.desde || '',
+        filtroHasta: window.__JORNADA_INIT.hasta || '',
+        tramoOpen: false,
+        menuOpen: false,
+        ubicPanelOpen: window.innerWidth > 960,
+        expandedGroups: {},
+        reviewedOpen: {},
+        selectedItemId: null,
+
+        // Escaneo global + sugerencias
+        scanInput: '',
+        scanOpen: false,
+        scanFlash: '',
+        scanMessage: '',
+        scanTone: '',
+        syncing: false,
+
+        get scanSuggestions() {
+            const tokens = (this.scanInput || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
             if (tokens.length === 0) return [];
-            const matches = window.__CONTEO_DATA.seriales.filter(item => {
-                const hay = (item.serial + ' ' + item.referencia + ' ' + item.nombre).toLowerCase();
-                return tokens.every(t => hay.includes(t));
+            const activeNorm = this.activeUbic ? this.activeUbic.codigo_normalizado : '';
+            const faltantesSet = new Set();
+            for (const u of this.ubicaciones) {
+                for (const it of u.items) {
+                    if (it.estado === 'FALTANTE') faltantesSet.add(it.serial);
+                }
+            }
+            const matches = window.__JORNADA_INIT.catalogoSeriales
+                .filter(item => {
+                    const hay = (item.serial + ' ' + item.referencia + ' ' + item.nombre).toLowerCase();
+                    return tokens.every(t => hay.includes(t));
+                })
+                .map(item => ({
+                    ...item,
+                    enActiva: item.ubicacion_norm === activeNorm,
+                    faltante: faltantesSet.has(item.serial),
+                }));
+            // Priorizar: primero los de la ubicación activa o los marcados como faltante
+            matches.sort((a, b) => {
+                const score = x => (x.enActiva ? 2 : 0) + (x.faltante ? 1 : 0);
+                return score(b) - score(a);
             });
-            // Priorizar los marcados como FALTANTE o en otra ubicación
-            matches.sort((a, b) => (b.faltante ? 1 : 0) - (a.faltante ? 1 : 0));
             return matches.slice(0, 12);
         },
-        seleccionar(item) {
-            this.q = item.serial;
-            this.elegido = item;
-            this.open = false;
+
+        pickSuggestion(item) {
+            this.scanOpen = false;
+            this.scanInput = item.serial;
+            this.submitScan(false, false, item.serial);
         },
-        esDeOtraUbicacion() {
-            return this.elegido && this.elegido.ubicacion_norm && this.elegido.ubicacion_norm !== this.ubicNorm;
+
+        // Undo stack
+        undoStack: [],
+
+        // Modales
+        relocateModal: null,
+        closeModalOpen: false,
+        confirmAdjustText: '',
+
+        init() {
+            const firstPend = this.filteredUbicaciones.findIndex(u => this.ubicStatus(u) !== 'completa');
+            this.activeIndex = firstPend >= 0 ? firstPend : 0;
+            this.expandCurrentGroups();
+            this.$nextTick(() => this.focusScanner());
+        },
+
+        get editable() {
+            return this.conteoEstado === 'PENDIENTE' || this.conteoEstado === 'EN_PROGRESO';
+        },
+
+        get filteredUbicaciones() {
+            const q = (this.ubicSearch || '').trim().toLowerCase().replace(/-/g, '');
+            const d = (this.filtroDesde || '').trim().toLowerCase().replace(/-/g, '');
+            const h = (this.filtroHasta || '').trim().toLowerCase().replace(/-/g, '');
+            return this.ubicaciones.filter(u => {
+                if (q && !u.codigo_normalizado.toLowerCase().includes(q) && !u.codigo.toLowerCase().includes(q)) return false;
+                if (d && u.codigo_normalizado.toLowerCase() < d) return false;
+                if (h && u.codigo_normalizado.toLowerCase() > h) return false;
+                return true;
+            });
+        },
+
+        get activeUbic() {
+            const list = this.filteredUbicaciones;
+            if (list.length === 0) return null;
+            if (this.activeIndex >= list.length) this.activeIndex = 0;
+            return list[this.activeIndex];
+        },
+
+        get stats() {
+            let total = 0, confirmados = 0, reubicados = 0, faltantes = 0, sobrantes = 0, pendientes = 0;
+            for (const u of this.ubicaciones) {
+                for (const it of u.items) {
+                    total++;
+                    if (it.estado === 'CONFIRMADO') confirmados++;
+                    else if (it.estado === 'REUBICADO_AQUI') reubicados++;
+                    else if (it.estado === 'FALTANTE') faltantes++;
+                    else if (it.estado === 'SOBRANTE') sobrantes++;
+                    else pendientes++;
+                }
+            }
+            const procesados = confirmados + reubicados + faltantes;
+            const pct = total > 0 ? Math.min(100, Math.round((procesados * 100) / total)) : 0;
+            return { total, confirmados, reubicados, faltantes, sobrantes, pendientes, pct };
+        },
+
+        get diferencias() {
+            const diffs = [];
+            for (const u of this.ubicaciones) {
+                for (const it of u.items) {
+                    if (it.estado === 'FALTANTE' || it.estado === 'REUBICADO_AQUI' || it.estado === 'SOBRANTE') {
+                        diffs.push({ ...it, ubicacion: u.codigo });
+                    }
+                }
+            }
+            return diffs;
+        },
+
+        ubicStatus(u) {
+            let pend = 0, diffs = 0, done = 0;
+            for (const it of u.items) {
+                if (it.estado === 'PENDIENTE') pend++;
+                else if (it.estado === 'FALTANTE' || it.estado === 'REUBICADO_AQUI' || it.estado === 'SOBRANTE') { diffs++; done++; }
+                else done++;
+            }
+            if (diffs > 0 && pend === 0) return 'diferencias';
+            if (pend === 0 && u.items.length > 0) return 'completa';
+            if (done > 0) return 'en_curso';
+            return 'pendiente';
+        },
+
+        ubicStatusLabel(u) {
+            const st = this.ubicStatus(u);
+            if (st === 'completa') return 'Completa';
+            if (st === 'diferencias') return 'Con diferencias';
+            if (st === 'en_curso') return 'En curso';
+            return 'Pendiente';
+        },
+
+        ubicBadgeClass(u) {
+            const st = this.ubicStatus(u);
+            if (st === 'completa') return 'badge-success';
+            if (st === 'diferencias') return 'badge-danger';
+            if (st === 'en_curso') return 'badge-info';
+            return 'badge-neutral';
+        },
+
+        get activeGroups() {
+            const u = this.activeUbic;
+            if (!u) return [];
+            const map = {};
+            const order = [];
+            for (const it of u.items) {
+                const key = it.referencia + '||' + it.nombre;
+                if (!map[key]) {
+                    map[key] = { key, referencia: it.referencia, nombre: it.nombre, items: [] };
+                    order.push(map[key]);
+                }
+                map[key].items.push(it);
+            }
+            return order.map(g => {
+                const pendingItems = g.items.filter(x => x.estado === 'PENDIENTE');
+                const reviewedItems = g.items.filter(x => x.estado !== 'PENDIENTE');
+                const confirmados = g.items.filter(x => x.estado === 'CONFIRMADO').length;
+                return {
+                    ...g,
+                    items: g.items,
+                    pendingItems,
+                    reviewedItems,
+                    confirmados,
+                    total: g.items.length,
+                    pendingCount: pendingItems.length,
+                };
+            });
+        },
+
+        expandCurrentGroups() {
+            for (const g of this.activeGroups) {
+                if (this.expandedGroups[g.key] === undefined) {
+                    this.expandedGroups[g.key] = true;
+                }
+            }
+        },
+
+        toggleGroup(key) {
+            this.expandedGroups[key] = !this.expandedGroups[key];
+        },
+
+        isReviewedOpen(key) {
+            return this.reviewedOpen[key] !== false;
+        },
+
+        toggleReviewed(key) {
+            this.reviewedOpen[key] = !this.isReviewedOpen(key);
+        },
+
+        selectUbic(idx) {
+            this.activeIndex = idx;
+            this.selectedItemId = null;
+            this.expandCurrentGroups();
+            if (window.innerWidth <= 960) {
+                this.ubicPanelOpen = false;
+            }
+            this.focusScanner();
+        },
+
+        prevUbic() {
+            if (this.activeIndex > 0) this.selectUbic(this.activeIndex - 1);
+        },
+
+        nextUbic() {
+            if (this.activeIndex < this.filteredUbicaciones.length - 1) this.selectUbic(this.activeIndex + 1);
+        },
+
+        finalizarUbicacion() {
+            const u = this.activeUbic;
+            if (!u) return;
+            u.finalizada = true;
+            const list = this.filteredUbicaciones;
+            const nextIdx = list.findIndex((item, i) => i > this.activeIndex && this.ubicStatus(item) !== 'completa' && !item.finalizada);
+            if (nextIdx >= 0) {
+                this.selectUbic(nextIdx);
+            } else if (this.activeIndex < list.length - 1) {
+                this.selectUbic(this.activeIndex + 1);
+            }
+            this.focusScanner();
+        },
+
+        focusScanner() {
+            if (!this.editable || this.closeModalOpen || this.relocateModal) return;
+            this.$nextTick(() => {
+                if (this.$refs.scannerInput) this.$refs.scannerInput.focus();
+            });
+        },
+
+        triggerFlash(type, msg) {
+            this.scanFlash = type === 'ok' ? 'flash-ok' : (type === 'warn' ? 'flash-warn' : 'flash-err');
+            this.scanTone = type;
+            this.scanMessage = msg;
+            setTimeout(() => { this.scanFlash = ''; }, 750);
+        },
+
+        async toggleItemEstado(item, targetEstado) {
+            if (!this.editable) return;
+            const prevEstado = item.estado;
+            const nextEstado = prevEstado === targetEstado ? 'PENDIENTE' : targetEstado;
+
+            // Guardado optimista
+            item.estado = nextEstado;
+            this.syncing = true;
+            this.undoStack.push({ type: 'item', itemId: item.id, prevEstado, newEstado: nextEstado });
+
+            try {
+                const resp = await fetch(`/conteos/${this.conteoId}/detalle/${item.id}`, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ estado_item: nextEstado }).toString(),
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) {
+                    item.estado = prevEstado;
+                    this.undoStack.pop();
+                    this.triggerFlash('err', data.error || 'Error al guardar');
+                } else {
+                    this.conteoEstado = data.conteo_estado;
+                    if (nextEstado === 'CONFIRMADO') {
+                        playBeep('ok');
+                        this.triggerFlash('ok', `Confirmado: ${item.serial}`);
+                    } else if (nextEstado === 'FALTANTE') {
+                        playBeep('err');
+                        this.triggerFlash('err', `Marcado faltante: ${item.serial}`);
+                    } else {
+                        this.triggerFlash('warn', `Devuelto a pendiente: ${item.serial}`);
+                    }
+                }
+            } catch (_) {
+                item.estado = prevEstado;
+                this.undoStack.pop();
+                this.triggerFlash('err', 'Error de conexión');
+            } finally {
+                this.syncing = false;
+                this.focusScanner();
+            }
+        },
+
+        async confirmarGrupo(group) {
+            if (!this.editable || !this.activeUbic) return;
+            const pendientes = group.items.filter(x => x.estado === 'PENDIENTE');
+            if (pendientes.length === 0) return;
+
+            const prevIds = pendientes.map(x => x.id);
+            pendientes.forEach(x => { x.estado = 'CONFIRMADO'; });
+            this.syncing = true;
+            this.undoStack.push({ type: 'group', itemIds: prevIds });
+
+            try {
+                const resp = await fetch(`/conteos/${this.conteoId}/confirmar-grupo`, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({
+                        ubicacion_id: String(this.activeUbic.ubicacion_id),
+                        referencia: group.referencia,
+                    }).toString(),
+                });
+                const data = await resp.json();
+                if (resp.ok && data.ok) {
+                    playBeep('ok');
+                    this.conteoEstado = data.conteo_estado;
+                    this.triggerFlash('ok', `Grupo ${group.referencia} confirmado (${prevIds.length} uds).`);
+                } else {
+                    pendientes.forEach(x => { x.estado = 'PENDIENTE'; });
+                    this.undoStack.pop();
+                    this.triggerFlash('err', data.error || 'No se pudo confirmar el grupo');
+                }
+            } catch (_) {
+                pendientes.forEach(x => { x.estado = 'PENDIENTE'; });
+                this.undoStack.pop();
+                this.triggerFlash('err', 'Error de conexión');
+            } finally {
+                this.syncing = false;
+                this.focusScanner();
+            }
+        },
+
+        async submitScan(confirmRelocate = false, moverAhora = false, overrideCode = null) {
+            if (!this.editable || !this.activeUbic) return;
+            const code = (overrideCode !== null ? overrideCode : this.scanInput).trim();
+            if (!code) return;
+
+            this.syncing = true;
+            try {
+                const resp = await fetch(`/conteos/${this.conteoId}/escanear`, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({
+                        ubicacion_id: String(this.activeUbic.ubicacion_id),
+                        orden_ruta: String(this.activeUbic.orden),
+                        serial: code,
+                        confirm_relocate: confirmRelocate ? '1' : '',
+                        mover_ahora: moverAhora ? '1' : '',
+                    }).toString(),
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) {
+                    playBeep('err');
+                    this.triggerFlash('err', data.error || 'Error en escaneo');
+                    return;
+                }
+
+                this.conteoEstado = data.conteo_estado || this.conteoEstado;
+                if (data.outcome === 'confirmed') {
+                    this.updateLocalItemState(data.detalle_id, 'CONFIRMADO');
+                    this.undoStack.push({ type: 'item', itemId: data.detalle_id, prevEstado: data.prev_estado || 'PENDIENTE', newEstado: 'CONFIRMADO' });
+                    playBeep('ok');
+                    this.triggerFlash('ok', data.message);
+                    this.scanInput = '';
+                } else if (data.outcome === 'duplicate') {
+                    playBeep('err');
+                    this.triggerFlash('warn', data.message);
+                    this.scanInput = '';
+                } else if (data.outcome === 'relocate_prompt') {
+                    playBeep('err');
+                    this.relocateModal = data;
+                    this.scanInput = '';
+                } else if (data.outcome === 'relocated') {
+                    if (data.ubicaciones) this.ubicaciones = data.ubicaciones;
+                    this.relocateModal = null;
+                    playBeep('ok');
+                    this.triggerFlash('ok', data.message);
+                } else if (data.outcome === 'surplus_added') {
+                    if (data.ubicaciones) this.ubicaciones = data.ubicaciones;
+                    playBeep('err');
+                    this.triggerFlash('err', data.message);
+                    this.scanInput = '';
+                }
+            } catch (_) {
+                playBeep('err');
+                this.triggerFlash('err', 'Error de red al escanear');
+            } finally {
+                this.syncing = false;
+                this.focusScanner();
+            }
+        },
+
+        updateLocalItemState(detalleId, estado) {
+            for (const u of this.ubicaciones) {
+                const found = u.items.find(x => x.id === detalleId);
+                if (found) { found.estado = estado; return found; }
+            }
+            return null;
+        },
+
+        async undoLast() {
+            if (!this.editable || this.undoStack.length === 0) return;
+            const action = this.undoStack.pop();
+            this.syncing = true;
+            try {
+                if (action.type === 'item') {
+                    const it = this.updateLocalItemState(action.itemId, action.prevEstado);
+                    await fetch(`/conteos/${this.conteoId}/detalle/${action.itemId}`, {
+                        method: 'POST',
+                        headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: new URLSearchParams({ estado_item: action.prevEstado }).toString(),
+                    });
+                    if (it) this.triggerFlash('warn', `Deshecho: ${it.serial} → ${action.prevEstado}`);
+                } else if (action.type === 'group') {
+                    for (const id of action.itemIds) {
+                        this.updateLocalItemState(id, 'PENDIENTE');
+                        await fetch(`/conteos/${this.conteoId}/detalle/${id}`, {
+                            method: 'POST',
+                            headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: new URLSearchParams({ estado_item: 'PENDIENTE' }).toString(),
+                        });
+                    }
+                    this.triggerFlash('warn', `Deshecha confirmación de ${action.itemIds.length} ítems`);
+                }
+            } finally {
+                this.syncing = false;
+                this.focusScanner();
+            }
+        },
+
+        handleKeydown(e) {
+            if (this.closeModalOpen || this.relocateModal) {
+                if (e.key === 'Escape') {
+                    this.closeModalOpen = false;
+                    this.relocateModal = null;
+                    this.focusScanner();
+                }
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault();
+                this.undoLast();
+                return;
+            }
+            const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+            const isTyping = (tag === 'input' || tag === 'textarea' || tag === 'select') && e.target !== this.$refs.scannerInput;
+            if (isTyping) return;
+
+            // Si está en el scanner vacío, ← / → navegan ubicaciones
+            const scannerEmpty = e.target === this.$refs.scannerInput && !this.scanInput;
+            if (e.target !== this.$refs.scannerInput || scannerEmpty) {
+                if (e.key === 'ArrowLeft') { e.preventDefault(); this.prevUbic(); return; }
+                if (e.key === 'ArrowRight') { e.preventDefault(); this.nextUbic(); return; }
+            }
+            if (e.key.toLowerCase() === 'f' && e.target !== this.$refs.scannerInput && this.selectedItemId) {
+                e.preventDefault();
+                for (const u of this.ubicaciones) {
+                    const it = u.items.find(x => x.id === this.selectedItemId);
+                    if (it) { this.toggleItemEstado(it, 'FALTANTE'); break; }
+                }
+            }
         }
     };
 }
 </script>
 
-<div style="display:flex;flex-direction:column;gap:1.25rem;">
-    <!-- Barra de estado, progreso y cierre -->
-    <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;">
-        <div style="flex:1;min-width:240px;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.65rem;margin-bottom:0.5rem;">
-                <span class="badge badge-info">{{ conteo.estado }}</span>
-                <span style="font-size:0.84rem;color:var(--text-secondary);">Responsable: <strong>{{ conteo.asignado_a.nombre if conteo.asignado_a else '' }}</strong></span>
-                <span class="font-mono" style="font-size:0.82rem;color:var(--text-muted);">
-                    {{ resumen.confirmados }} ok · {{ resumen.reubicados }} reub. · {{ resumen.faltantes }} falt. · {{ resumen.pendientes }} pend.
-                </span>
-            </div>
-            <div class="progress-track">
-                <div class="progress-fill" style="width:{{ pct }}%;"></div>
-            </div>
-        </div>
+<div x-data="jornadaApp()" x-init="init()" @keydown.window="handleKeydown($event)" style="display:flex;flex-direction:column;gap:1rem;">
 
-        {% if editable %}
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
-            <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
-                <input type="hidden" name="accion" value="AJUSTAR">
-                <button type="submit" class="btn btn-success">Cerrar y Ajustar</button>
-            </form>
-            <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
-                <input type="hidden" name="accion" value="CERRAR_SIN_AJUSTE">
-                <button type="submit" class="btn btn-primary">Cerrar sin Ajuste</button>
-            </form>
-            <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
-                <input type="hidden" name="accion" value="CANCELAR">
-                <button type="submit" class="btn btn-ghost">Cancelar</button>
-            </form>
-        </div>
-        {% endif %}
-    </div>
-
-    <!-- Salto a ubicación exacta y tramo Desde -> Hasta -->
-    <div x-data="rutaNavState()" class="card">
-        <div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:center;">
-            <!-- Salto rápido -->
-            <div class="suggest-wrap" style="min-width:220px;flex:1;" @click.away="irOpen = false">
-                <div class="field" style="margin-bottom:0;">
-                    <input id="ir_ubic" type="text" x-model="irQuery"
-                        @focus="irOpen = true" @input="irOpen = true" placeholder=" " class="font-mono">
-                    <label for="ir_ubic">Ir a ubicación exacta</label>
+    <!-- 1. HEADER STICKY + ESCANEO GLOBAL STICKY -->
+    <div class="jornada-sticky">
+        <div class="card" style="padding:1rem 1.25rem;display:flex;flex-direction:column;gap:0.85rem;">
+            <!-- Fila 1: Info jornada + Acciones -->
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.6rem;">
+                    <strong style="font-size:1.05rem;">{{ conteo.titulo }}</strong>
+                    <span class="badge badge-info" x-text="conteoEstado"></span>
+                    <span style="font-size:0.84rem;color:var(--text-secondary);">Responsable: <strong>{{ conteo.asignado_a.nombre if conteo.asignado_a else '' }}</strong></span>
+                    <span class="badge" :class="syncing ? 'badge-warning' : 'badge-neutral'" x-text="syncing ? 'Pendiente...' : 'Sincronizado'"></span>
                 </div>
-                <div class="suggest-list" x-show="irOpen && filterUbic(irQuery).length > 0" x-cloak>
-                    <template x-for="u in filterUbic(irQuery)" :key="u.codigo_normalizado">
-                        <button type="button" class="suggest-item" @click="saltarA(u)">
-                            <div style="display:flex;justify-content:space-between;width:100%;">
-                                <strong class="font-mono" x-text="u.codigo"></strong>
-                                <span class="badge badge-neutral" x-text="'#' + u.orden + ' · ' + u.cantidad + ' uds'"></span>
-                            </div>
+
+                <div style="display:flex;align-items:center;gap:0.5rem;">
+                    <button type="button" @click="undoLast()" :disabled="!editable || undoStack.length === 0"
+                        class="btn btn-ghost" style="min-height:44px;" title="Deshacer última acción (Ctrl+Z)">
+                        <i data-lucide="undo-2" style="width:16px;height:16px;"></i> Deshacer
+                    </button>
+
+                    <button type="button" x-show="editable" @click="closeModalOpen = true" class="btn btn-primary" style="min-height:44px;">
+                        Cerrar jornada
+                    </button>
+
+                    <!-- Menú "..." con Cancelar -->
+                    <div class="popover-anchor" x-show="editable" @click.away="menuOpen = false">
+                        <button type="button" @click="menuOpen = !menuOpen" class="btn btn-ghost" style="min-height:44px;min-width:44px;" aria-label="Más opciones">
+                            ⋯
                         </button>
-                    </template>
-                </div>
-            </div>
-
-            <!-- Filtro tramo Desde -> Hasta -->
-            <form method="get" action="/conteos/{{ conteo.id }}/ejecutar" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;flex:2;">
-                <div class="suggest-wrap" style="min-width:170px;flex:1;" @click.away="desdeOpen = false">
-                    <div class="field" style="margin-bottom:0;">
-                        <input id="r_desde" type="text" name="desde" x-model="desdeQuery"
-                            @focus="desdeOpen = true" @input="desdeOpen = true" placeholder=" " class="font-mono">
-                        <label for="r_desde">Desde ubicación</label>
-                    </div>
-                    <div class="suggest-list" x-show="desdeOpen && filterUbic(desdeQuery).length > 0" x-cloak>
-                        <template x-for="u in filterUbic(desdeQuery)" :key="'d-' + u.codigo_normalizado">
-                            <button type="button" class="suggest-item" @click="desdeQuery = u.codigo; desdeOpen = false">
-                                <strong class="font-mono" x-text="u.codigo"></strong>
-                            </button>
-                        </template>
-                    </div>
-                </div>
-
-                <div class="suggest-wrap" style="min-width:170px;flex:1;" @click.away="hastaOpen = false">
-                    <div class="field" style="margin-bottom:0;">
-                        <input id="r_hasta" type="text" name="hasta" x-model="hastaQuery"
-                            @focus="hastaOpen = true" @input="hastaOpen = true" placeholder=" " class="font-mono">
-                        <label for="r_hasta">Hasta ubicación</label>
-                    </div>
-                    <div class="suggest-list" x-show="hastaOpen && filterUbic(hastaQuery).length > 0" x-cloak>
-                        <template x-for="u in filterUbic(hastaQuery)" :key="'h-' + u.codigo_normalizado">
-                            <button type="button" class="suggest-item" @click="hastaQuery = u.codigo; hastaOpen = false">
-                                <strong class="font-mono" x-text="u.codigo"></strong>
-                            </button>
-                        </template>
-                    </div>
-                </div>
-
-                <button type="submit" class="btn btn-accent">Filtrar tramo</button>
-                {% if desde or hasta %}
-                <a href="/conteos/{{ conteo.id }}/ejecutar" class="btn btn-ghost">Ver toda la ruta</a>
-                {% endif %}
-            </form>
-        </div>
-    </div>
-
-    <!-- Tarjetas de ubicaciones apiladas hacia abajo -->
-    <div style="display:flex;flex-direction:column;gap:1rem;">
-        {% for paso in pasos %}
-        {% set ub_norm = paso.ubicacion.codigo_normalizado %}
-        {% set anchor_id = "ubic-" ~ ub_norm %}
-        <div id="{{ anchor_id }}" class="card" style="scroll-margin-top:80px;transition:border-color 0.3s ease;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;padding-bottom:0.85rem;border-bottom:1px solid var(--border-hairline);margin-bottom:0.9rem;">
-                <div style="display:flex;align-items:center;gap:0.75rem;">
-                    <span class="badge badge-neutral font-mono">#{{ paso.orden }} / {{ total_ubicaciones }}</span>
-                    <span class="font-mono" style="font-size:1.25rem;font-weight:700;color:var(--text-primary);">{{ paso.ubicacion.codigo }}</span>
-                </div>
-                <span style="font-size:0.8rem;color:var(--text-muted);">{{ paso['items'] | length }} unidades</span>
-            </div>
-
-            {% if editable %}
-            <!-- Buscador aproximado por nombre / referencia / serial y sugerencia de cambio de ubicación -->
-            <div x-data="cardScannerState('{{ ub_norm }}', '{{ paso.ubicacion.codigo }}')" style="margin-bottom:1rem;">
-                <form method="post" action="/conteos/{{ conteo.id }}/escanear" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;">
-                    <input type="hidden" name="ubicacion_id" value="{{ paso.ubicacion.id }}">
-                    <input type="hidden" name="orden_ruta" value="{{ paso.orden }}">
-                    <input type="hidden" name="desde" value="{{ desde }}">
-                    <input type="hidden" name="hasta" value="{{ hasta }}">
-                    <input type="hidden" name="anchor" value="{{ anchor_id }}">
-
-                    <div class="suggest-wrap" style="flex:1;min-width:240px;" @click.away="open = false">
-                        <div class="field" style="margin-bottom:0;">
-                            <input id="scan_{{ ub_norm }}" type="text" name="serial" x-model="q"
-                                @focus="open = true" @input="open = true; elegido = null" required placeholder=" " class="font-mono">
-                            <label for="scan_{{ ub_norm }}">Buscar o escanear (serial, referencia o nombre aproximado)</label>
+                        <div class="popover-box" x-show="menuOpen" x-cloak style="min-width:190px;">
+                            <form method="post" action="/conteos/{{ conteo.id }}/cerrar" onsubmit="return confirm('¿Seguro que deseas cancelar esta jornada?');">
+                                <input type="hidden" name="accion" value="CANCELAR">
+                                <button type="submit" class="btn btn-danger" style="width:100%;min-height:44px;">Cancelar jornada</button>
+                            </form>
                         </div>
-                        <div class="suggest-list" x-show="open && filterItems(q).length > 0" x-cloak>
-                            <template x-for="item in filterItems(q)" :key="item.serial">
-                                <button type="button" class="suggest-item" @click="seleccionar(item)">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Fila 2: Barra de progreso grande + Chips de contadores -->
+            <div style="display:flex;flex-direction:column;gap:0.55rem;">
+                <div style="display:flex;align-items:center;gap:0.75rem;">
+                    <div class="progress-lg" style="flex:1;">
+                        <div class="progress-lg-fill" :style="`width:${stats.pct}%`"></div>
+                    </div>
+                    <span class="font-mono" style="font-weight:700;font-size:0.95rem;min-width:46px;text-align:right;" x-text="stats.pct + '%'"></span>
+                </div>
+
+                <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                    <span class="badge badge-success" x-text="`Confirmados: ${stats.confirmados}`"></span>
+                    <span class="badge badge-warning" x-text="`Reubicados: ${stats.reubicados}`"></span>
+                    <span class="badge badge-danger" x-text="`Faltantes: ${stats.faltantes}`"></span>
+                    <span class="badge badge-danger" x-show="stats.sobrantes > 0" x-text="`Sobrantes: ${stats.sobrantes}`"></span>
+                    <span class="badge badge-neutral" x-text="`Pendientes: ${stats.pendientes}`"></span>
+                </div>
+            </div>
+
+            <!-- Fila 3: Input global de escaneo sticky con sugerencias aproximadas -->
+            <div x-show="editable">
+                <form @submit.prevent="scanOpen = false; submitScan()" style="display:flex;gap:0.6rem;align-items:center;">
+                    <div class="scan-input-wrap suggest-wrap" :class="scanFlash" style="flex:1;" @click.away="scanOpen = false">
+                        <div class="field" style="margin-bottom:0;">
+                            <input x-ref="scannerInput" id="global_scan" type="text" x-model="scanInput"
+                                @focus="scanOpen = true" @input="scanOpen = true"
+                                placeholder=" " class="font-mono" style="min-height:46px;font-size:0.95rem;">
+                            <label for="global_scan">Escanear o buscar por serial, referencia o nombre (Enter)</label>
+                        </div>
+                        <div class="suggest-list" x-show="scanOpen && scanSuggestions.length > 0" x-cloak>
+                            <template x-for="item in scanSuggestions" :key="item.serial">
+                                <button type="button" class="suggest-item" @click="pickSuggestion(item)">
                                     <div style="display:flex;justify-content:space-between;width:100%;gap:0.5rem;">
                                         <strong class="font-mono" x-text="item.serial"></strong>
                                         <span class="badge"
-                                            :class="item.faltante ? 'badge-danger' : (item.ubicacion_norm === ubicNorm ? 'badge-success' : 'badge-warning')"
-                                            x-text="item.faltante ? ('FALTANTE en ' + item.ubicacion) : ('En: ' + (item.ubicacion || 'Sin ubic.'))">
+                                            :class="item.enActiva ? 'badge-success' : (item.faltante ? 'badge-danger' : 'badge-warning')"
+                                            x-text="item.enActiva ? 'En esta ubicación' : (item.faltante ? ('FALTANTE en ' + item.ubicacion) : ('En: ' + item.ubicacion))">
                                         </span>
                                     </div>
                                     <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="item.referencia + ' · ' + item.nombre"></span>
@@ -215,86 +587,302 @@ function cardScannerState(ubicNorm, ubicCodigo) {
                             </template>
                         </div>
                     </div>
-
-                    <button type="submit" name="mover_ahora" value="" class="btn btn-primary">Confirmar aquí</button>
-                    <button type="submit" name="mover_ahora" value="1" x-show="esDeOtraUbicacion()" x-cloak class="btn btn-warning">
-                        Mover a {{ paso.ubicacion.codigo }} ahora
-                    </button>
+                    <button type="submit" class="btn btn-accent" style="min-height:46px;padding:0 1.15rem;">Escanear</button>
                 </form>
+                <div x-show="scanMessage" x-cloak style="margin-top:0.45rem;font-size:0.82rem;font-weight:600;"
+                     :style="scanTone === 'ok' ? 'color:var(--success)' : (scanTone === 'warn' ? 'color:var(--warning)' : 'color:var(--danger)')"
+                     x-text="scanMessage"></div>
+            </div>
+        </div>
+    </div>
 
-                <!-- Sugerencia explícita de traslado cuando el producto estaba en otra ubicación o faltante -->
-                <div x-show="esDeOtraUbicacion()" x-cloak class="alert alert-ok" style="margin-top:0.65rem;margin-bottom:0;background:var(--warning-soft);border-color:#fde68a;color:#92400e;">
-                    <span style="font-size:0.82rem;">
-                        Sugerencia de traslado: <strong class="font-mono" x-text="elegido ? elegido.serial : ''"></strong> figura en
-                        <strong class="font-mono" x-text="elegido ? elegido.ubicacion : ''"></strong>
-                        <span x-show="elegido && elegido.faltante">(marcado FALTANTE)</span>. Puedes usar <strong>Mover a {{ paso.ubicacion.codigo }} ahora</strong> para registrar la reubicación de inmediato.
+    <!-- 2. MODO RECORRIDO: LAYOUT DE DOS COLUMNAS -->
+    <div class="recorrido-grid">
+        <!-- Columna Izquierda: Lista compacta y colapsable en tablet/móvil -->
+        <div class="card" style="padding:0.85rem;">
+            <!-- Cabecera compacta para encoger/expandir ubicaciones -->
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;"
+                 :style="ubicPanelOpen ? 'margin-bottom:0.75rem;' : ''">
+                <button type="button" @click="ubicPanelOpen = !ubicPanelOpen"
+                    class="btn btn-ghost" style="flex:1;justify-content:space-between;min-height:44px;padding:0.45rem 0.75rem;">
+                    <span style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;">
+                        <i data-lucide="map-pin" style="width:15px;height:15px;color:var(--accent);"></i>
+                        <span>Ubicaciones (<span class="font-mono" x-text="filteredUbicaciones.length"></span>)</span>
                     </span>
+                    <span style="font-size:0.78rem;color:var(--text-muted);" x-text="ubicPanelOpen ? 'Ocultar ▲' : 'Mostrar ▼'"></span>
+                </button>
+            </div>
+
+            <div x-show="ubicPanelOpen" x-transition>
+                <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.75rem;">
+                    <div class="field" style="flex:1;margin-bottom:0;">
+                        <input id="ubic_search" type="text" x-model="ubicSearch" @input="activeIndex = 0" placeholder=" " class="font-mono">
+                        <label for="ubic_search">Buscar ubicación</label>
+                    </div>
+
+                    <div class="popover-anchor" @click.away="tramoOpen = false">
+                        <button type="button" @click="tramoOpen = !tramoOpen" class="btn btn-ghost" style="min-height:44px;font-size:0.78rem;">
+                            Filtrar tramo
+                        </button>
+                        <div class="popover-box" x-show="tramoOpen" x-cloak>
+                            <div class="field">
+                                <input id="f_desde" type="text" x-model="filtroDesde" @input="activeIndex = 0" placeholder=" " class="font-mono">
+                                <label for="f_desde">Desde ubicación</label>
+                            </div>
+                            <div class="field">
+                                <input id="f_hasta" type="text" x-model="filtroHasta" @input="activeIndex = 0" placeholder=" " class="font-mono">
+                                <label for="f_hasta">Hasta ubicación</label>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;gap:0.5rem;">
+                                <button type="button" @click="filtroDesde=''; filtroHasta=''; activeIndex=0; tramoOpen=false" class="btn btn-ghost" style="min-height:40px;">Limpiar</button>
+                                <button type="button" @click="tramoOpen=false" class="btn btn-primary" style="min-height:40px;">Aplicar</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ubic-list">
+                    <template x-for="(u, idx) in filteredUbicaciones" :key="u.ubicacion_id + '-' + u.orden">
+                        <button type="button" class="ubic-nav-item" :class="idx === activeIndex ? 'active' : ''" @click="selectUbic(idx)">
+                            <div>
+                                <div class="font-mono" style="font-weight:700;font-size:0.86rem;" x-text="u.codigo"></div>
+                                <div style="font-size:0.72rem;color:var(--text-muted);" x-text="`#${u.orden} · ${u.items.length} uds`"></div>
+                            </div>
+                            <span class="badge" :class="ubicBadgeClass(u)" x-text="ubicStatusLabel(u)"></span>
+                        </button>
+                    </template>
+                    <div x-show="filteredUbicaciones.length === 0" style="text-align:center;padding:1.5rem;color:var(--text-muted);font-size:0.84rem;">
+                        No hay ubicaciones que coincidan con el filtro.
+                    </div>
                 </div>
             </div>
-            {% endif %}
+        </div>
 
-            <div class="table-wrap" style="min-height:auto;">
-                <table class="wms-table">
-                    <thead>
-                        <tr>
-                            <th>Serial</th>
-                            <th>Referencia</th>
-                            <th>Producto</th>
-                            <th>Estado</th>
-                            {% if editable %}<th style="text-align:right;">Acción</th>{% endif %}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for item in paso['items'] %}
-                        <tr>
-                            <td class="font-mono" style="font-weight:600;">{{ item.serial_esperado }}</td>
-                            <td class="font-mono" style="font-size:0.8rem;">{{ item.referencia_esperada }}</td>
-                            <td>
-                                <div>{{ item.nombre_esperado }}</div>
-                                {% if item.observacion %}
-                                <div style="font-size:0.75rem;color:var(--text-muted);">{{ item.observacion }}</div>
-                                {% endif %}
-                            </td>
-                            <td>
-                                <span class="badge
-                                    {% if item.estado_item == 'CONFIRMADO' %}badge-success
-                                    {% elif item.estado_item == 'REUBICADO_AQUI' %}badge-info
-                                    {% elif item.estado_item == 'FALTANTE' %}badge-danger
-                                    {% else %}badge-neutral{% endif %}">
-                                    {{ item.estado_item }}
-                                </span>
-                            </td>
-                            {% if editable %}
-                            <td style="text-align:right;white-space:nowrap;">
-                                {% if item.estado_item != 'REUBICADO_AQUI' %}
-                                <form method="post" action="/conteos/{{ conteo.id }}/detalle/{{ item.id }}" style="display:inline;">
-                                    <input type="hidden" name="desde" value="{{ desde }}">
-                                    <input type="hidden" name="hasta" value="{{ hasta }}">
-                                    <input type="hidden" name="anchor" value="{{ anchor_id }}">
-                                    <input type="hidden" name="estado_item" value="CONFIRMADO">
-                                    <button type="submit" class="btn btn-success" style="min-height:30px;padding:0.25rem 0.65rem;font-size:0.78rem;">Confirmar</button>
-                                </form>
-                                <form method="post" action="/conteos/{{ conteo.id }}/detalle/{{ item.id }}" style="display:inline;margin-left:0.25rem;">
-                                    <input type="hidden" name="desde" value="{{ desde }}">
-                                    <input type="hidden" name="hasta" value="{{ hasta }}">
-                                    <input type="hidden" name="anchor" value="{{ anchor_id }}">
-                                    <input type="hidden" name="estado_item" value="FALTANTE">
-                                    <button type="submit" class="btn btn-danger" style="min-height:30px;padding:0.25rem 0.65rem;font-size:0.78rem;">Faltante</button>
-                                </form>
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+        <!-- Columna Derecha: Ubicación Activa + Grupos por Referencia -->
+        <div class="card" x-show="activeUbic">
+            <template x-if="activeUbic">
+                <div style="display:flex;flex-direction:column;gap:1rem;">
+                    <!-- Encabezado de ubicación activa -->
+                    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;padding-bottom:0.9rem;border-bottom:1px solid var(--border-hairline);">
+                        <div>
+                            <div style="font-size:0.78rem;font-weight:600;color:var(--text-muted);"
+                                 x-text="`#${activeIndex + 1} de ${filteredUbicaciones.length}`"></div>
+                            <div class="font-mono" style="font-size:1.65rem;font-weight:800;letter-spacing:-0.02em;color:var(--text-primary);"
+                                 x-text="activeUbic.codigo"></div>
+                        </div>
+
+                        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                            <button type="button" @click="prevUbic()" :disabled="activeIndex === 0" class="btn btn-ghost" style="min-height:44px;">
+                                ← Anterior
+                            </button>
+                            <button type="button" @click="nextUbic()" :disabled="activeIndex >= filteredUbicaciones.length - 1" class="btn btn-ghost" style="min-height:44px;">
+                                Siguiente →
+                            </button>
+                            <button type="button" x-show="editable" @click="finalizarUbicacion()" class="btn btn-success" style="min-height:44px;">
+                                Finalizar ubicación
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Grupos por Referencia -->
+                    <div style="display:flex;flex-direction:column;gap:0.75rem;">
+                        <template x-for="g in activeGroups" :key="g.key">
+                            <div class="ref-group">
+                                <div class="ref-group-header" :class="expandedGroups[g.key] ? 'expanded' : ''" @click="toggleGroup(g.key)">
+                                    <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+                                        <span class="font-mono badge badge-neutral" x-text="g.referencia"></span>
+                                        <strong style="font-size:0.9rem;" x-text="`${g.nombre} · ${g.confirmados}/${g.total}`"></strong>
+                                    </div>
+                                    <div style="display:flex;align-items:center;gap:0.5rem;" @click.stop>
+                                        <button type="button" x-show="editable && g.pendingCount > 0" @click="confirmarGrupo(g)"
+                                            class="btn btn-success" style="min-height:44px;font-size:0.8rem;">
+                                            Confirmar todo
+                                        </button>
+                                        <button type="button" @click="toggleGroup(g.key)" class="btn btn-ghost" style="min-height:44px;min-width:44px;">
+                                            <span x-text="expandedGroups[g.key] ? '▲' : '▼'"></span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div x-show="expandedGroups[g.key]">
+                                    <!-- Sección 1: Pendientes por contar -->
+                                    <template x-for="it in g.pendingItems" :key="it.id">
+                                        <div class="serial-row"
+                                             :class="{ 'selected': selectedItemId === it.id }"
+                                             @click="selectedItemId = it.id">
+                                            <div>
+                                                <div class="font-mono" style="font-weight:700;font-size:0.9rem;" x-text="it.serial"></div>
+                                                <div style="font-size:0.75rem;color:var(--text-muted);" x-show="it.observacion" x-text="it.observacion"></div>
+                                            </div>
+
+                                            <div style="display:flex;align-items:center;gap:0.5rem;">
+                                                <template x-if="editable">
+                                                    <div class="seg-group">
+                                                        <button type="button" @click.stop="toggleItemEstado(it, 'CONFIRMADO')"
+                                                            class="seg-btn" style="min-height:38px;">
+                                                            Confirmado
+                                                        </button>
+                                                        <button type="button" @click.stop="toggleItemEstado(it, 'FALTANTE')"
+                                                            class="seg-btn" style="min-height:38px;">
+                                                            Faltante
+                                                        </button>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </template>
+
+                                    <div x-show="g.pendingItems.length === 0" style="padding:0.65rem 0.9rem;font-size:0.82rem;color:var(--success);font-weight:600;background:#ecfdf5;">
+                                        ✓ Todo revisado en esta referencia
+                                    </div>
+
+                                    <!-- Sección 2: Contados / Revisados en esta ubicación -->
+                                    <div class="reviewed-section" x-show="g.reviewedItems.length > 0">
+                                        <div class="reviewed-header" @click="toggleReviewed(g.key)">
+                                            <span x-text="`Contados (${g.reviewedItems.length})`"></span>
+                                            <span x-text="isReviewedOpen(g.key) ? 'Ocultar ▲' : 'Mostrar ▼'"></span>
+                                        </div>
+                                        <div x-show="isReviewedOpen(g.key)" style="margin-top:0.35rem;border:1px solid var(--border-hairline);border-radius:8px;overflow:hidden;background:#ffffff;">
+                                            <template x-for="it in g.reviewedItems" :key="'rev-' + it.id">
+                                                <div class="serial-row confirmed"
+                                                     :class="{ 'selected': selectedItemId === it.id }"
+                                                     @click="selectedItemId = it.id">
+                                                    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                                                        <span class="font-mono" style="font-weight:700;font-size:0.86rem;" x-text="it.serial"></span>
+                                                        <span class="badge"
+                                                            :class="it.estado === 'CONFIRMADO' ? 'badge-success' : (it.estado === 'FALTANTE' ? 'badge-danger' : 'badge-warning')"
+                                                            x-text="it.estado === 'CONFIRMADO' ? 'Confirmado' : (it.estado === 'FALTANTE' ? 'Faltante' : (it.estado === 'REUBICADO_AQUI' ? 'Reubicado' : it.estado))">
+                                                        </span>
+                                                    </div>
+
+                                                    <div style="display:flex;align-items:center;gap:0.5rem;">
+                                                        <template x-if="editable && it.estado !== 'REUBICADO_AQUI'">
+                                                            <div class="seg-group">
+                                                                <button type="button" @click.stop="toggleItemEstado(it, 'CONFIRMADO')"
+                                                                    class="seg-btn" style="min-height:36px;"
+                                                                    :class="it.estado === 'CONFIRMADO' ? 'active-ok' : ''">
+                                                                    Confirmado
+                                                                </button>
+                                                                <button type="button" @click.stop="toggleItemEstado(it, 'FALTANTE')"
+                                                                    class="seg-btn" style="min-height:36px;"
+                                                                    :class="it.estado === 'FALTANTE' ? 'active-err' : ''">
+                                                                    Faltante
+                                                                </button>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- MODAL DE REUBICACIÓN AL ESCANEAR SERIAL DE OTRA UBICACIÓN -->
+    <div class="modal-backdrop" x-show="relocateModal" x-cloak>
+        <div class="modal-card" style="max-width:480px;">
+            <h2 style="margin:0 0 0.75rem;font-size:1.1rem;font-weight:700;">Serial encontrado en otra ubicación</h2>
+            <p style="margin:0 0 1rem;font-size:0.9rem;color:var(--text-secondary);" x-text="relocateModal ? relocateModal.message : ''"></p>
+            <div class="card" style="background:#f8fafc;margin-bottom:1.25rem;padding:0.85rem;">
+                <div class="font-mono" style="font-weight:700;" x-text="relocateModal ? relocateModal.serial : ''"></div>
+                <div style="font-size:0.82rem;color:var(--text-secondary);" x-text="relocateModal ? (relocateModal.referencia + ' · ' + relocateModal.nombre) : ''"></div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:0.65rem;flex-wrap:wrap;">
+                <button type="button" @click="relocateModal = null; focusScanner()" class="btn btn-ghost" style="min-height:44px;">Descartar</button>
+                <button type="button" @click="submitScan(true, true, relocateModal.serial)" class="btn btn-warning" style="min-height:44px;">
+                    Confirmar reubicación
+                </button>
             </div>
         </div>
-        {% else %}
-        <div class="card" style="text-align:center;color:var(--text-muted);padding:2rem;">
-            No hay ubicaciones en el tramo seleccionado.
+    </div>
+
+    <!-- MODAL DE CIERRE DE JORNADA -->
+    <div class="modal-backdrop" x-show="closeModalOpen" x-cloak>
+        <div class="modal-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
+                <h2 style="margin:0;font-size:1.15rem;font-weight:700;">Cerrar jornada</h2>
+                <button type="button" @click="closeModalOpen = false; focusScanner()" class="btn btn-ghost" style="min-height:44px;min-width:44px;">✕</button>
+            </div>
+
+            <div class="alert alert-err" x-show="stats.pendientes > 0" style="margin-bottom:1rem;">
+                <span x-text="`Atención: aún quedan ${stats.pendientes} unidades pendientes sin revisar.`"></span>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem;">
+                <span class="badge badge-success" x-text="`Confirmados: ${stats.confirmados}`"></span>
+                <span class="badge badge-warning" x-text="`Reubicados: ${stats.reubicados}`"></span>
+                <span class="badge badge-danger" x-text="`Faltantes: ${stats.faltantes}`"></span>
+                <span class="badge badge-danger" x-show="stats.sobrantes > 0" x-text="`Sobrantes: ${stats.sobrantes}`"></span>
+            </div>
+
+            <!-- Tabla de diferencias -->
+            <div style="margin-bottom:1.25rem;">
+                <h3 style="margin:0 0 0.5rem;font-size:0.9rem;font-weight:600;">Diferencias detectadas</h3>
+                <div class="table-wrap" style="min-height:auto;max-height:220px;overflow-y:auto;">
+                    <table class="wms-table">
+                        <thead>
+                            <tr>
+                                <th>Serial</th>
+                                <th>Producto</th>
+                                <th>Ubicación</th>
+                                <th>Novedad</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="d in diferencias" :key="d.id">
+                                <tr>
+                                    <td class="font-mono" style="font-weight:600;" x-text="d.serial"></td>
+                                    <td style="font-size:0.8rem;" x-text="d.nombre"></td>
+                                    <td class="font-mono" style="font-size:0.8rem;" x-text="d.ubicacion"></td>
+                                    <td><span class="badge badge-warning" x-text="d.estado"></span></td>
+                                </tr>
+                            </template>
+                            <tr x-show="diferencias.length === 0">
+                                <td colspan="4" style="text-align:center;color:var(--text-muted);padding:1rem;">Sin diferencias registradas.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Opciones de cierre -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;">
+                <div class="card" style="background:#f8fafc;">
+                    <h4 style="margin:0 0 0.35rem;font-size:0.9rem;">Cerrar sin ajuste</h4>
+                    <p style="margin:0 0 0.85rem;font-size:0.78rem;color:var(--text-secondary);">
+                        Guarda el resultado de la jornada como historial sin modificar el stock ni las ubicaciones en el sistema.
+                    </p>
+                    <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
+                        <input type="hidden" name="accion" value="CERRAR_SIN_AJUSTE">
+                        <button type="submit" class="btn btn-primary" style="width:100%;min-height:44px;">Cerrar sin ajuste</button>
+                    </form>
+                </div>
+
+                <div class="card" style="background:#fff1f2;border-color:#fecdd3;">
+                    <h4 style="margin:0 0 0.35rem;font-size:0.9rem;color:var(--danger);">Cerrar y ajustar inventario</h4>
+                    <p style="margin:0 0 0.65rem;font-size:0.78rem;color:#881337;">
+                        Aplica movimientos en el ledger inmutable (bloquea faltantes y reubica novedades). Escribe <strong>AJUSTAR</strong> para confirmar.
+                    </p>
+                    <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
+                        <input type="hidden" name="accion" value="AJUSTAR">
+                        <div class="field" style="margin-bottom:0.65rem;">
+                            <input id="confirm_adj" type="text" name="confirm_text" x-model="confirmAdjustText" placeholder=" " class="font-mono">
+                            <label for="confirm_adj">Escribe AJUSTAR</label>
+                        </div>
+                        <button type="submit" class="btn btn-danger" style="width:100%;min-height:44px;"
+                            :disabled="confirmAdjustText.trim().toUpperCase() !== 'AJUSTAR'">
+                            Cerrar y ajustar inventario
+                        </button>
+                    </form>
+                </div>
+            </div>
         </div>
-        {% endfor %}
     </div>
 </div>
 {% endblock %}

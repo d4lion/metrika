@@ -227,6 +227,141 @@ def registrar_serial_en_ubicacion_ruta(
     return f"Serial {serial_code} marcado para reubicar de {cod_orig} a {cod_dest}."
 
 
+def confirmar_grupo_referencia(
+    db: Session,
+    conteo_id: int,
+    ubicacion_id: int,
+    referencia: str,
+) -> list[int]:
+    conteo = db.query(Conteo).filter(Conteo.id == conteo_id).first()
+    if not conteo or conteo.estado not in ("PENDIENTE", "EN_PROGRESO"):
+        raise DomainError("Este conteo ya está cerrado o cancelado.")
+
+    items = (
+        db.query(ConteoDetalle)
+        .filter(
+            ConteoDetalle.conteo_id == conteo_id,
+            ConteoDetalle.ubicacion_id == ubicacion_id,
+            ConteoDetalle.referencia_esperada == referencia.strip().upper(),
+            ConteoDetalle.estado_item == "PENDIENTE",
+        )
+        .all()
+    )
+    updated_ids = []
+    for it in items:
+        it.estado_item = "CONFIRMADO"
+        updated_ids.append(it.id)
+
+    if updated_ids and conteo.estado == "PENDIENTE":
+        conteo.estado = "EN_PROGRESO"
+    db.commit()
+    return updated_ids
+
+
+def escanear_en_jornada(
+    db: Session,
+    conteo_id: int,
+    ubicacion_actual_id: int,
+    orden_ruta: int,
+    raw_input: str,
+    usuario_id: int,
+    confirm_relocate: bool = False,
+    mover_ahora: bool = False,
+) -> dict:
+    conteo = db.query(Conteo).filter(Conteo.id == conteo_id).first()
+    if not conteo or conteo.estado not in ("PENDIENTE", "EN_PROGRESO"):
+        raise DomainError("Este conteo ya está cerrado o cancelado.")
+
+    code = normalize_serial(raw_input)
+    ubic_actual = db.query(Ubicacion).filter(Ubicacion.id == ubicacion_actual_id).first()
+    cod_dest = ubic_actual.codigo if ubic_actual else str(ubicacion_actual_id)
+
+    # 1. Buscar coincidencia exacta por serial en la ubicación activa
+    det_local = (
+        db.query(ConteoDetalle)
+        .filter(
+            ConteoDetalle.conteo_id == conteo_id,
+            ConteoDetalle.ubicacion_id == ubicacion_actual_id,
+            ConteoDetalle.serial_esperado == code,
+        )
+        .first()
+    )
+    # Si no coincide por serial, intentar por referencia pendiente en la ubicación activa
+    if not det_local:
+        det_local = (
+            db.query(ConteoDetalle)
+            .filter(
+                ConteoDetalle.conteo_id == conteo_id,
+                ConteoDetalle.ubicacion_id == ubicacion_actual_id,
+                ConteoDetalle.referencia_esperada == code,
+                ConteoDetalle.estado_item == "PENDIENTE",
+            )
+            .order_by(ConteoDetalle.id.asc())
+            .first()
+        )
+
+    if det_local:
+        if det_local.estado_item == "CONFIRMADO":
+            return {
+                "outcome": "duplicate",
+                "detalle_id": det_local.id,
+                "serial": det_local.serial_esperado,
+                "message": f"Duplicado: {det_local.serial_esperado} ya estaba confirmado.",
+            }
+        prev_estado = det_local.estado_item
+        det_local.estado_item = "CONFIRMADO"
+        if conteo.estado == "PENDIENTE":
+            conteo.estado = "EN_PROGRESO"
+        db.commit()
+        return {
+            "outcome": "confirmed",
+            "detalle_id": det_local.id,
+            "prev_estado": prev_estado,
+            "serial": det_local.serial_esperado,
+            "referencia": det_local.referencia_esperada,
+            "nombre": det_local.nombre_esperado,
+            "message": f"Confirmado: {det_local.serial_esperado}",
+        }
+
+    # 2. ¿Existe en el sistema en otra ubicación?
+    serial_obj = (
+        db.query(SerialInventario)
+        .options(joinedload(SerialInventario.producto), joinedload(SerialInventario.ubicacion))
+        .filter(SerialInventario.serial == code)
+        .first()
+    )
+    if serial_obj:
+        cod_orig = serial_obj.ubicacion.codigo if serial_obj.ubicacion else "SIN-UBIC"
+        if not confirm_relocate:
+            return {
+                "outcome": "relocate_prompt",
+                "serial": serial_obj.serial,
+                "referencia": serial_obj.producto.referencia if serial_obj.producto else "",
+                "nombre": serial_obj.producto.nombre if serial_obj.producto else "",
+                "expected_ubicacion": cod_orig,
+                "found_ubicacion": cod_dest,
+                "message": f"Reubicado: esperado en {cod_orig}, encontrado en {cod_dest}",
+            }
+
+        msg = registrar_serial_en_ubicacion_ruta(
+            db,
+            conteo_id=conteo_id,
+            ubicacion_actual_id=ubicacion_actual_id,
+            orden_ruta=orden_ruta,
+            raw_serial=serial_obj.serial,
+            usuario_id=usuario_id,
+            mover_ahora=mover_ahora,
+        )
+        return {
+            "outcome": "relocated",
+            "serial": serial_obj.serial,
+            "message": msg,
+        }
+
+    # 3. No existe en el sistema -> no se permiten sobrantes sin producto registrado
+    raise DomainError(f"El serial {code} no existe en el sistema. Regístralo primero en Movimientos → Entrada.")
+
+
 def cerrar_conteo(
     db: Session,
     conteo_id: int,
