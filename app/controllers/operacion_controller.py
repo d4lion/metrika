@@ -1,5 +1,5 @@
 from collections import defaultdict
-from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
@@ -10,8 +10,10 @@ from app.database import get_db
 from app.models import Despacho, Movimiento, Producto, SerialInventario, Ubicacion, User
 from app.services.excel_service import (
     export_despachos_xlsx,
+    export_entradas_plantilla_xlsx,
     export_inventario_xlsx,
     export_movimientos_xlsx,
+    import_entradas_masivas_xlsx,
 )
 from app.domain import MUNICIPIOS_VALLE_ABURRA_DISPLAY
 from app.services.wms_service import (
@@ -376,6 +378,33 @@ def mov_entrada(
         return redirect_with_msg("/movimientos", err=str(exc))
 
 
+@router.get("/movimientos/entrada-masiva/plantilla")
+def mov_entrada_masiva_plantilla(user: User = Depends(get_current_user)):
+    buf = export_entradas_plantilla_xlsx()
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=plantilla_entradas_masivas.xlsx"},
+    )
+
+
+@router.post("/movimientos/entrada-masiva")
+async def mov_entrada_masiva(
+    archivo: UploadFile = File(...),
+    user: User = Depends(require_roles("ADMIN", "OPERADOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        content = await archivo.read()
+        cantidad = import_entradas_masivas_xlsx(db, content, user.id)
+        return redirect_with_msg(
+            "/movimientos",
+            ok=f"Entrada masiva registrada: {cantidad} unidades ingresadas al ledger.",
+        )
+    except Exception as exc:
+        return redirect_with_msg("/movimientos", err=str(exc))
+
+
 @router.post("/movimientos/reubicacion")
 def mov_reubicacion(
     serial: str = Form(...),
@@ -483,10 +512,32 @@ def despachos_page(
 ):
     despachos = (
         db.query(Despacho)
-        .options(joinedload(Despacho.usuario), joinedload(Despacho.movimientos).joinedload(Movimiento.serial_obj))
+        .options(
+            joinedload(Despacho.usuario),
+            joinedload(Despacho.movimientos).joinedload(Movimiento.serial_obj).joinedload(SerialInventario.producto),
+            joinedload(Despacho.movimientos).joinedload(Movimiento.ubicacion_origen),
+        )
         .order_by(Despacho.id.desc())
         .all()
     )
+    despachos_detalle_json = {
+        d.id: {
+            "destinatario": d.destinatario,
+            "municipio": d.municipio_destino,
+            "items": [
+                {
+                    "serial_id": m.serial_id,
+                    "serial": m.serial_obj.serial if m.serial_obj else "",
+                    "referencia": m.serial_obj.producto.referencia if m.serial_obj and m.serial_obj.producto else "",
+                    "nombre": m.serial_obj.producto.nombre if m.serial_obj and m.serial_obj.producto else "",
+                    "origen": m.ubicacion_origen.codigo if m.ubicacion_origen else "—",
+                    "tipo_mov": m.tipo_movimiento,
+                }
+                for m in d.movimientos
+            ],
+        }
+        for d in despachos
+    }
     seriales_disponibles = (
         db.query(SerialInventario)
         .options(joinedload(SerialInventario.producto), joinedload(SerialInventario.ubicacion))
@@ -509,6 +560,7 @@ def despachos_page(
         {
             "user": user,
             "despachos": despachos,
+            "despachos_detalle_json": despachos_detalle_json,
             "seriales_bodega_json": seriales_bodega_json,
             "municipios_valle": MUNICIPIOS_VALLE_ABURRA_DISPLAY,
             "active_menu": "despachos",

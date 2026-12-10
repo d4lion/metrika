@@ -12,12 +12,14 @@
 <script>
 window.__DESPACHO_DATA = {
     seriales: {{ seriales_bodega_json | tojson }},
-    municipios: {{ municipios_valle | tojson }}
+    municipios: {{ municipios_valle | tojson }},
+    detalles: {{ despachos_detalle_json | tojson }}
 };
 
 function despachoFormState() {
     return {
         openForm: false,
+        detalleModal: null,
         munQuery: '',
         munOpen: false,
         serQuery: '',
@@ -72,6 +74,15 @@ function despachoFormState() {
         },
         quitarSerial(serial) {
             this.seleccionados = this.seleccionados.filter(x => x.serial !== serial);
+        },
+        verDetalle(despachoId) {
+            const entry = window.__DESPACHO_DATA.detalles[String(despachoId)] || { destinatario: '', municipio: '', items: [] };
+            this.detalleModal = {
+                id: despachoId,
+                destinatario: entry.destinatario,
+                municipio: entry.municipio,
+                items: entry.items,
+            };
         }
     };
 }
@@ -86,7 +97,7 @@ function despachoFormState() {
     </div>
 
     <div x-show="openForm" x-cloak class="card">
-        <form method="post" action="/despachos/crear" style="display:flex;flex-direction:column;gap:1.15rem;">
+        <form method="post" action="/despachos/crear" @submit="if (serQuery.trim()) agregarDesdeInput()" style="display:flex;flex-direction:column;gap:1.15rem;">
             <div class="form-grid">
                 <div class="field" style="margin-bottom:0;">
                     <select id="d_tipo" name="tipo_salida" required>
@@ -176,7 +187,7 @@ function despachoFormState() {
             </div>
 
             <div style="display:flex;justify-content:flex-end;">
-                <button type="submit" class="btn btn-primary" :disabled="seleccionados.length === 0">Confirmar Despacho</button>
+                <button type="submit" class="btn btn-primary" :disabled="seleccionados.length === 0 && !serQuery.trim()">Confirmar Despacho</button>
             </div>
         </form>
     </div>
@@ -209,12 +220,61 @@ function despachoFormState() {
                             <strong>{{ d.municipio_destino }}</strong> · {{ d.direccion_destino }}
                         </td>
                         <td style="font-size:0.82rem;">{{ d.destinatario }}</td>
-                        <td class="font-mono">{{ d.movimientos | length }}</td>
+                        <td class="font-mono">
+                            <button type="button" @click="verDetalle({{ d.id }})"
+                                class="btn btn-ghost" style="min-height:32px;padding:0.25rem 0.65rem;font-size:0.78rem;">
+                                {{ d.movimientos | length }} uds · Ver productos
+                            </button>
+                        </td>
                         <td style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">{{ d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else '' }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Modal detalle de productos enviados -->
+    <div class="modal-backdrop" x-show="detalleModal" x-cloak @keydown.escape.window="detalleModal = null">
+        <div class="modal-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
+                <div>
+                    <h2 style="margin:0;font-size:1.1rem;font-weight:700;"
+                        x-text="detalleModal ? `Productos del Despacho #${detalleModal.id}` : ''"></h2>
+                    <p style="margin:0.15rem 0 0;font-size:0.82rem;color:var(--text-secondary);"
+                       x-text="detalleModal ? `${detalleModal.destinatario} · ${detalleModal.municipio}` : ''"></p>
+                </div>
+                <button type="button" @click="detalleModal = null" class="btn btn-ghost" style="min-height:40px;min-width:40px;">✕</button>
+            </div>
+
+            <div class="table-wrap" style="min-height:auto;max-height:360px;overflow-y:auto;">
+                <table class="wms-table">
+                    <thead>
+                        <tr>
+                            <th>Serial</th>
+                            <th>Referencia</th>
+                            <th>Producto</th>
+                            <th>Ubicación Origen</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template x-for="it in (detalleModal ? detalleModal.items : [])" :key="it.serial + '-' + it.serial_id">
+                            <tr>
+                                <td class="font-mono" style="font-weight:600;" x-text="it.serial"></td>
+                                <td class="font-mono" style="font-size:0.8rem;" x-text="it.referencia"></td>
+                                <td style="font-size:0.84rem;" x-text="it.nombre"></td>
+                                <td class="font-mono" style="font-size:0.8rem;" x-text="it.origen"></td>
+                                <td style="text-align:right;">
+                                    <a :href="`/inventario/serial/${it.serial_id}`" style="font-size:0.78rem;font-weight:600;color:var(--accent);text-decoration:none;">
+                                        Kardex →
+                                    </a>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
 </div>
