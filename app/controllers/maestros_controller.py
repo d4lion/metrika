@@ -1,12 +1,18 @@
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_roles
 from app.controllers.deps import redirect_with_msg, render
 from app.database import get_db
-from app.models import Producto, Ubicacion, User
-from app.services.excel_service import export_ubicaciones_xlsx
+from app.domain import normalize_ubicacion_lookup
+from app.models import Producto, SerialInventario, Ubicacion, User
+from app.services.excel_service import (
+    export_productos_plantilla_xlsx,
+    export_ubicaciones_xlsx,
+    import_productos_xlsx,
+)
 from app.services.wms_service import crear_ubicacion, generar_ubicaciones_lote
 
 router = APIRouter(tags=["Maestros"])
@@ -17,21 +23,91 @@ router = APIRouter(tags=["Maestros"])
 @router.get("/ubicaciones")
 def ubicaciones_list(
     request: Request,
+    q: str = Query(""),
+    filtro: str = Query("todas"),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(25, ge=10, le=100),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ubicaciones = (
-        db.query(Ubicacion)
-        .options(joinedload(Ubicacion.seriales))
-        .order_by(Ubicacion.id.asc())
+    # Resumen global agregado en SQL sin cargar las 1700+ entidades en memoria
+    total_ubic = db.query(func.count(Ubicacion.id)).scalar() or 0
+    uso_rows = (
+        db.query(
+            Ubicacion.id,
+            Ubicacion.area_m2,
+        )
+        .filter(
+            Ubicacion.id.in_(
+                db.query(SerialInventario.ubicacion_id)
+                .filter(SerialInventario.estado == "EN_BODEGA", SerialInventario.ubicacion_id.isnot(None))
+                .distinct()
+            )
+        )
         .all()
     )
+    en_uso = len(uso_rows)
+    m2_en_uso = sum(float(r.area_m2) for r in uso_rows)
+
+    # Subquery de ocupación por ubicación
+    ocup_sub = (
+        db.query(
+            SerialInventario.ubicacion_id.label("uid"),
+            func.count(SerialInventario.id).label("cnt"),
+        )
+        .filter(SerialInventario.estado == "EN_BODEGA", SerialInventario.ubicacion_id.isnot(None))
+        .group_by(SerialInventario.ubicacion_id)
+        .subquery()
+    )
+
+    cnt_col = func.coalesce(ocup_sub.c.cnt, 0)
+    query = db.query(Ubicacion, cnt_col.label("ocupados")).outerjoin(ocup_sub, Ubicacion.id == ocup_sub.c.uid)
+
+    q_clean = q.strip()
+    if q_clean:
+        norm_q = normalize_ubicacion_lookup(q_clean)
+        query = query.filter(
+            or_(
+                Ubicacion.codigo.ilike(f"%{q_clean}%"),
+                Ubicacion.codigo_normalizado.ilike(f"%{norm_q}%"),
+            )
+        )
+
+    if filtro == "en_uso":
+        query = query.filter(cnt_col > 0)
+    elif filtro == "vacias":
+        query = query.filter(cnt_col == 0)
+
+    total_filtrado = query.count()
+    total_pages = max(1, (total_filtrado + per_page - 1) // per_page)
+    page = min(page, total_pages)
+
+    rows = (
+        query.order_by(Ubicacion.codigo_normalizado.asc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
+    ubicaciones_page = [{"ubic": u, "ocupados": int(cnt)} for u, cnt in rows]
+
     return render(
         request,
         "maestros/ubicaciones.html",
         {
             "user": user,
-            "ubicaciones": ubicaciones,
+            "ubicaciones": ubicaciones_page,
+            "q": q_clean,
+            "filtro": filtro,
+            "page": page,
+            "per_page": per_page,
+            "total_filtrado": total_filtrado,
+            "total_pages": total_pages,
+            "resumen_ubic": {
+                "total": total_ubic,
+                "en_uso": en_uso,
+                "vacias": total_ubic - en_uso,
+                "m2_en_uso": m2_en_uso,
+            },
             "active_menu": "ubicaciones",
         },
     )
@@ -60,6 +136,8 @@ def ubicaciones_lote(
     calle_fin: int = Form(...),
     modulo_inicio: int = Form(...),
     modulo_fin: int = Form(...),
+    nivel_inicio: int = Form(1),
+    nivel_fin: int = Form(1),
     lugar_inicio: int = Form(...),
     lugar_fin: int = Form(...),
     area_m2: float = Form(0),
@@ -75,6 +153,8 @@ def ubicaciones_lote(
             calle_fin=calle_fin,
             modulo_inicio=modulo_inicio,
             modulo_fin=modulo_fin,
+            nivel_inicio=nivel_inicio,
+            nivel_fin=nivel_fin,
             lugar_inicio=lugar_inicio,
             lugar_fin=lugar_fin,
             area_m2=area_m2,
@@ -166,3 +246,30 @@ def productos_crear(
     )
     db.commit()
     return redirect_with_msg("/productos", ok=f"Producto '{ref} - {nom}' creado.")
+
+
+@router.get("/productos/plantilla")
+def productos_plantilla(user: User = Depends(get_current_user)):
+    buf = export_productos_plantilla_xlsx()
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=plantilla_productos.xlsx"},
+    )
+
+
+@router.post("/productos/importar")
+async def productos_importar(
+    archivo: UploadFile = File(...),
+    user: User = Depends(require_roles("ADMIN", "OPERADOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        content = await archivo.read()
+        res = import_productos_xlsx(db, content)
+        return redirect_with_msg(
+            "/productos",
+            ok=f"Importación completada: {res['creados']} productos creados ({res['omitidos']} omitidos por referencia existente).",
+        )
+    except Exception as exc:
+        return redirect_with_msg("/productos", err=str(exc))

@@ -1,8 +1,9 @@
 import re
 import unicodedata
 
-# Soporta ubicaciones de 10 dígitos (90010101--01) o 12 dígitos (9002040501--02) con o sin '--'
-CODIGO_UBICACION_REGEX = re.compile(r"^(\d{2})(\d{2})(\d{2})(\d{2,4})(?:--)?(\d{2})$")
+# Estándar oficial 12 dígitos: CEDI(2) + AREA(2) + CALLE(2) + MODULO(2) + NIVEL(2) + [--] + LUGAR(2)
+# También tolera formato corto de 10 dígitos (sin nivel, asignando nivel '00')
+CODIGO_UBICACION_REGEX = re.compile(r"^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:--)?(\d{2})$")
 
 VALLE_ABURRA_MUNICIPIOS = {
     "medellin",
@@ -59,22 +60,27 @@ def normalize_ubicacion_lookup(raw_codigo: str) -> str:
 
 def parse_ubicacion_codigo(raw_codigo: str) -> dict[str, str]:
     """
-    Valida y normaliza códigos de ubicación de 10 o 12 dígitos.
-    Ejemplos válidos: '90010101--01', '9001010101', '9002040501--02', '900204050102'.
+    Valida y normaliza códigos de ubicación en estándar:
+    CEDI(2) + AREA(2) + CALLE(2) + MODULO(2) + NIVEL(2) + [--] + LUGAR(2).
+    Ejemplos válidos: '9001010101--01', '900101010101', '9002040501--02'.
     """
     cleaned = raw_codigo.strip().replace(" ", "").replace("\u00a0", "")
     match = CODIGO_UBICACION_REGEX.match(cleaned)
     if not match:
         raise DomainError(
-            "Formato de ubicación inválido. Usa códigos como '90010101--01' o '9002040501--02' (con o sin '--')."
+            "Formato de ubicación inválido. Usa el estándar de 12 dígitos como '9001010101--01' (con o sin '--')."
         )
-    cedi, area, calle, modulo, lugar = match.groups()
+    cedi, area, calle, modulo, nivel, lugar = match.groups()
+    nivel_s = nivel if nivel is not None else "00"
+    norm = f"{cedi}{area}{calle}{modulo}{nivel_s}{lugar}" if nivel is not None else f"{cedi}{area}{calle}{modulo}{lugar}"
+    codigo_vis = f"{cedi}{area}{calle}{modulo}{nivel_s}--{lugar}" if nivel is not None else f"{cedi}{area}{calle}{modulo}--{lugar}"
     return {
-        "codigo": f"{cedi}{area}{calle}{modulo}--{lugar}",
-        "codigo_normalizado": f"{cedi}{area}{calle}{modulo}{lugar}",
+        "codigo": codigo_vis,
+        "codigo_normalizado": norm,
         "cedi": cedi,
         "area": area,
         "calle": calle,
         "modulo": modulo,
+        "nivel": nivel_s,
         "lugar": lugar,
     }

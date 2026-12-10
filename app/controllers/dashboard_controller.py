@@ -23,6 +23,12 @@ def dashboard(
         or 0
     )
     total_ubicaciones = db.query(func.count(Ubicacion.id)).filter(Ubicacion.activa.is_(True)).scalar() or 0
+    ubicaciones_en_uso = (
+        db.query(func.count(func.distinct(SerialInventario.ubicacion_id)))
+        .filter(SerialInventario.estado == "EN_BODEGA", SerialInventario.ubicacion_id.isnot(None))
+        .scalar()
+        or 0
+    )
     total_m2 = db.query(func.coalesce(func.sum(Ubicacion.area_m2), 0)).filter(Ubicacion.activa.is_(True)).scalar() or 0
 
     m2_ocupados = (
@@ -77,6 +83,7 @@ def dashboard(
             "stats": {
                 "seriales_bodega": total_seriales_bodega,
                 "ubicaciones": total_ubicaciones,
+                "ubicaciones_en_uso": ubicaciones_en_uso,
                 "total_m2": float(total_m2),
                 "m2_ocupados": float(m2_ocupados),
                 "productos": total_productos,

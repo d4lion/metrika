@@ -9,10 +9,11 @@
         <div style="font-size:1.75rem;font-weight:700;margin-top:0.2rem;" class="font-mono">{{ stats.seriales_bodega }}</div>
     </div>
     <div class="card">
-        <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">ESPACIO</div>
+        <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">UBICACIONES EN USO</div>
         <div style="font-size:1.75rem;font-weight:700;margin-top:0.2rem;" class="font-mono">
-            {{ "%.1f"|format(stats.m2_ocupados) }} <span style="font-size:0.95rem;font-weight:400;color:var(--text-muted);">/ {{ "%.1f"|format(stats.total_m2) }} m²</span>
+            {{ stats.ubicaciones_en_uso }} <span style="font-size:0.95rem;font-weight:400;color:var(--text-muted);">/ {{ stats.ubicaciones }}</span>
         </div>
+        <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:0.2rem;">{{ "%.1f"|format(stats.m2_ocupados) }} / {{ "%.1f"|format(stats.total_m2) }} m²</div>
     </div>
     <div class="card">
         <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">CONTEOS ACTIVOS</div>

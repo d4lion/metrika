@@ -48,6 +48,7 @@ def crear_ubicacion(
         area=parsed["area"],
         calle=parsed["calle"],
         modulo=parsed["modulo"],
+        nivel=parsed["nivel"],
         lugar=parsed["lugar"],
         area_m2=area_m2,
         activa=True,
@@ -67,12 +68,14 @@ def generar_ubicaciones_lote(
     calle_fin: int,
     modulo_inicio: int,
     modulo_fin: int,
+    nivel_inicio: int,
+    nivel_fin: int,
     lugar_inicio: int,
     lugar_fin: int,
     area_m2: float = 0,
 ) -> int:
-    """Genera ubicaciones en lote siguiendo el formato CEDI+Area+Calle+Modulo--Lugar. Omite existentes."""
-    if calle_inicio > calle_fin or modulo_inicio > modulo_fin or lugar_inicio > lugar_fin:
+    """Genera ubicaciones en lote siguiendo el formato CEDI(2)+Area(2)+Calle(2)+Modulo(2)+Nivel(2)--Lugar(2). Omite existentes."""
+    if calle_inicio > calle_fin or modulo_inicio > modulo_fin or nivel_inicio > nivel_fin or lugar_inicio > lugar_fin:
         raise DomainError("El rango inicial no puede ser mayor al rango final.")
 
     cedi_s = f"{int(cedi):02d}"
@@ -83,24 +86,26 @@ def generar_ubicaciones_lote(
 
     for c in range(calle_inicio, calle_fin + 1):
         for m in range(modulo_inicio, modulo_fin + 1):
-            for l in range(lugar_inicio, lugar_fin + 1):
-                c_s, m_s, l_s = f"{c:02d}", f"{m:02d}", f"{l:02d}"
-                norm = f"{cedi_s}{area_s}{c_s}{m_s}{l_s}"
-                if norm in existentes:
-                    continue
-                nuevas.append(
-                    Ubicacion(
-                        codigo=f"{cedi_s}{area_s}{c_s}{m_s}--{l_s}",
-                        codigo_normalizado=norm,
-                        cedi=cedi_s,
-                        area=area_s,
-                        calle=c_s,
-                        modulo=m_s,
-                        lugar=l_s,
-                        area_m2=area_m2,
-                        activa=True,
+            for n in range(nivel_inicio, nivel_fin + 1):
+                for l in range(lugar_inicio, lugar_fin + 1):
+                    c_s, m_s, n_s, l_s = f"{c:02d}", f"{m:02d}", f"{n:02d}", f"{l:02d}"
+                    norm = f"{cedi_s}{area_s}{c_s}{m_s}{n_s}{l_s}"
+                    if norm in existentes:
+                        continue
+                    nuevas.append(
+                        Ubicacion(
+                            codigo=f"{cedi_s}{area_s}{c_s}{m_s}{n_s}--{l_s}",
+                            codigo_normalizado=norm,
+                            cedi=cedi_s,
+                            area=area_s,
+                            calle=c_s,
+                            modulo=m_s,
+                            nivel=n_s,
+                            lugar=l_s,
+                            area_m2=area_m2,
+                            activa=True,
+                        )
                     )
-                )
 
     if len(nuevas) > 2000:
         raise DomainError("El lote excede el máximo de 2000 ubicaciones por operación.")
