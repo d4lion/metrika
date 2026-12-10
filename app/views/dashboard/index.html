@@ -1,0 +1,140 @@
+{% extends "layouts/base.html" %}
+{% block title %}Inicio — {{ app_name }}{% endblock %}
+{% block header_title %}Inicio{% endblock %}
+
+{% block content %}
+<div class="grid-kpis">
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">EN BODEGA</div>
+        <div style="font-size:1.75rem;font-weight:700;margin-top:0.2rem;" class="font-mono">{{ stats.seriales_bodega }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">ESPACIO</div>
+        <div style="font-size:1.75rem;font-weight:700;margin-top:0.2rem;" class="font-mono">
+            {{ "%.1f"|format(stats.m2_ocupados) }} <span style="font-size:0.95rem;font-weight:400;color:var(--text-muted);">/ {{ "%.1f"|format(stats.total_m2) }} m²</span>
+        </div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">CONTEOS ACTIVOS</div>
+        <div style="font-size:1.75rem;font-weight:700;margin-top:0.2rem;" class="font-mono">{{ stats.conteos_activos }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">DESPACHOS</div>
+        <div style="font-size:1.75rem;font-weight:700;margin-top:0.2rem;" class="font-mono">{{ stats.despachos }}</div>
+    </div>
+</div>
+
+<div class="grid-launcher">
+    <a href="/conteos" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:#dbeafe;color:#1d4ed8;">
+                <i data-lucide="clipboard-check" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Inventarios</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Conteos ruteados ubicación por ubicación</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.conteos_activos }} activos</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/inventario" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:#f3e8ff;color:#7e22ce;">
+                <i data-lucide="search" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Consultar Stock</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Por referencia, serial o nombre</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.seriales_bodega }} unidades</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/movimientos" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:var(--success-soft);color:var(--success);">
+                <i data-lucide="arrow-left-right" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Movimientos</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Entradas, reubicaciones, ajustes y troques</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.movimientos }} registros</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/despachos" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:var(--accent-soft);color:var(--accent);">
+                <i data-lucide="truck" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Despachos</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Transferencias y domicilios</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.despachos }} despachos</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/kardex" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:#e0f2fe;color:#0369a1;">
+                <i data-lucide="history" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Kardex</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Historial por serial o referencia</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>Trazabilidad</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/cementerio" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:#f1f5f9;color:#475569;">
+                <i data-lucide="archive" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Cementerio</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Unidades despachadas o de baja</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.cementerio }} salidos</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/ubicaciones" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:var(--warning-soft);color:var(--warning);">
+                <i data-lucide="map-pin" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Ubicaciones</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Posiciones y metros cuadrados</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.ubicaciones }} activas</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+
+    <a href="/productos" class="launcher-card">
+        <div>
+            <div class="launcher-icon" style="background:#f1f5f9;color:#334155;">
+                <i data-lucide="package" style="width:20px;height:20px;"></i>
+            </div>
+            <div style="font-size:1rem;font-weight:700;">Productos</div>
+            <p style="margin:0.25rem 0 0;font-size:0.82rem;color:var(--text-secondary);">Catálogo de referencias</p>
+        </div>
+        <div style="margin-top:1rem;display:flex;justify-content:space-between;font-size:0.8rem;font-weight:600;color:var(--accent);">
+            <span>{{ stats.productos }} referencias</span>
+            <span>Abrir →</span>
+        </div>
+    </a>
+</div>
+{% endblock %}

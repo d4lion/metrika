@@ -1,0 +1,149 @@
+{% extends "layouts/base.html" %}
+{% block title %}Consultar Stock — {{ app_name }}{% endblock %}
+{% block header_title %}Consultar Stock{% endblock %}
+
+{% block header_actions %}
+<a href="/inventario/exportar" class="btn btn-success">
+    <i data-lucide="file-spreadsheet" style="width:15px;height:15px;"></i> Excel
+</a>
+{% endblock %}
+
+{% block content %}
+<script>
+window.__STOCK_SUGGEST = {{ sugerencias_stock | tojson }};
+function stockSearchState() {
+    return {
+        q: {{ q | tojson }},
+        modo: {{ modo | tojson }},
+        open: false,
+        filterSuggest() {
+            const s = (this.q || '').trim().toLowerCase();
+            let list = window.__STOCK_SUGGEST;
+            if (this.modo === 'referencia') list = list.filter(x => x.tipo === 'Referencia');
+            else if (this.modo === 'serial') list = list.filter(x => x.tipo === 'Serial');
+            else if (this.modo === 'nombre') list = list.filter(x => x.tipo === 'Nombre');
+            if (!s) return list.slice(0, 12);
+            return list.filter(x =>
+                x.valor.toLowerCase().includes(s) || x.sub.toLowerCase().includes(s)
+            ).slice(0, 12);
+        }
+    };
+}
+</script>
+
+<div x-data="stockSearchState()" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div class="card">
+        <form method="get" action="/inventario" style="display:flex;flex-wrap:wrap;gap:0.85rem;align-items:center;">
+            <div class="field" style="min-width:170px;margin-bottom:0;">
+                <select id="modo" name="modo" x-model="modo">
+                    <option value="todo">Todo</option>
+                    <option value="referencia">Referencia</option>
+                    <option value="serial">Serial</option>
+                    <option value="nombre">Nombre</option>
+                </select>
+                <label for="modo">Buscar por</label>
+            </div>
+
+            <div class="suggest-wrap" style="flex:1;min-width:240px;" @click.away="open = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="q" type="text" name="q" x-model="q"
+                        @focus="open = true" @input="open = true" placeholder=" ">
+                    <label for="q">Referencia, serial o nombre</label>
+                </div>
+                <div class="suggest-list" x-show="open && filterSuggest().length > 0" x-cloak>
+                    <template x-for="(item, idx) in filterSuggest()" :key="idx">
+                        <button type="button" class="suggest-item" @click="q = item.valor; open = false">
+                            <div style="display:flex;justify-content:space-between;width:100%;">
+                                <strong class="font-mono" x-text="item.valor"></strong>
+                                <span class="badge badge-neutral" x-text="item.tipo"></span>
+                            </div>
+                            <span style="font-size:0.75rem;color:var(--text-secondary);" x-text="item.sub"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-accent">
+                <i data-lucide="search" style="width:15px;height:15px;"></i> Buscar
+            </button>
+            {% if q %}
+            <a href="/inventario" class="btn btn-ghost">Limpiar</a>
+            {% endif %}
+        </form>
+    </div>
+
+    <div class="card">
+        <h2 style="margin:0 0 0.85rem;font-size:0.95rem;font-weight:600;">Ubicaciones por Referencia</h2>
+        <div class="table-wrap" style="min-height:120px;">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Referencia</th>
+                        <th>Producto</th>
+                        <th>Stock</th>
+                        <th>Ubicaciones</th>
+                        <th style="text-align:right;">Trazabilidad</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in resumen_referencias %}
+                    <tr>
+                        <td class="font-mono" style="font-weight:600;">{{ r.referencia }}</td>
+                        <td>{{ r.nombre }}</td>
+                        <td><span class="badge badge-info">{{ r.total }}</span></td>
+                        <td>
+                            <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+                                {% for cod_ub, cant in r.ubicaciones %}
+                                <span class="badge badge-neutral font-mono">{{ cod_ub }} · {{ cant }}</span>
+                                {% endfor %}
+                            </div>
+                        </td>
+                        <td style="text-align:right;">
+                            <a href="/kardex?tipo=referencia&q={{ r.referencia }}" class="btn btn-ghost" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.78rem;">
+                                <i data-lucide="history" style="width:13px;height:13px;"></i> Movimientos
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2 style="margin:0 0 0.85rem;font-size:0.95rem;font-weight:600;">Unidades en Bodega</h2>
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Serial</th>
+                        <th>Referencia</th>
+                        <th>Producto</th>
+                        <th>Ubicación</th>
+                        <th>Estado</th>
+                        <th style="text-align:right;">Trazabilidad</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in seriales %}
+                    <tr>
+                        <td class="font-mono" style="font-weight:600;">{{ s.serial }}</td>
+                        <td class="font-mono" style="font-size:0.8rem;">{{ s.producto.referencia if s.producto else '' }}</td>
+                        <td>{{ s.producto.nombre if s.producto else '' }}</td>
+                        <td class="font-mono" style="font-weight:600;">{{ s.ubicacion.codigo if s.ubicacion else '—' }}</td>
+                        <td>
+                            <span class="badge {{ 'badge-success' if s.estado == 'EN_BODEGA' else 'badge-warning' }}">{{ s.estado }}</span>
+                        </td>
+                        <td style="text-align:right;">
+                            <a href="/inventario/serial/{{ s.id }}" class="btn btn-ghost" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.78rem;">
+                                <i data-lucide="history" style="width:13px;height:13px;"></i> Movimientos
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

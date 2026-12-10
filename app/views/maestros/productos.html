@@ -1,0 +1,65 @@
+{% extends "layouts/base.html" %}
+{% block title %}Productos — {{ app_name }}{% endblock %}
+{% block header_title %}Productos{% endblock %}
+
+{% block content %}
+<div x-data="{ openForm: false }" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div style="display:flex;justify-content:flex-end;">
+        <button type="button" @click="openForm = !openForm" class="btn btn-accent">
+            <i data-lucide="plus" style="width:15px;height:15px;"></i>
+            <span x-text="openForm ? 'Cerrar' : 'Nuevo Producto'"></span>
+        </button>
+    </div>
+
+    <div x-show="openForm" x-cloak class="card">
+        <form method="post" action="/productos/crear" class="form-grid" style="align-items:center;">
+            <div class="field" style="margin-bottom:0;">
+                <input id="p_ref" type="text" name="referencia" required placeholder=" " class="font-mono">
+                <label for="p_ref">Referencia</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="p_nom" type="text" name="nombre" required placeholder=" ">
+                <label for="p_nom">Nombre del producto</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <select id="p_tipo" name="tipo">
+                    {% for t in tipos_producto %}
+                    <option value="{{ t }}">{{ t }}</option>
+                    {% endfor %}
+                </select>
+                <label for="p_tipo">Tipo</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="p_desc" type="text" name="descripcion" placeholder=" ">
+                <label for="p_desc">Descripción</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Guardar</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Referencia</th>
+                        <th>Tipo</th>
+                        <th>Nombre</th>
+                        <th>Descripción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for p in productos %}
+                    <tr>
+                        <td class="font-mono" style="font-weight:600;">{{ p.referencia }}</td>
+                        <td><span class="badge badge-neutral">{{ p.tipo }}</span></td>
+                        <td>{{ p.nombre }}</td>
+                        <td style="color:var(--text-muted);">{{ p.descripcion or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

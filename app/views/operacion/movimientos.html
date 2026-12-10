@@ -1,0 +1,383 @@
+{% extends "layouts/base.html" %}
+{% block title %}Movimientos — {{ app_name }}{% endblock %}
+{% block header_title %}Movimientos{% endblock %}
+
+{% block header_actions %}
+<a href="/movimientos/exportar" class="btn btn-success">
+    <i data-lucide="file-spreadsheet" style="width:15px;height:15px;"></i> Excel
+</a>
+{% endblock %}
+
+{% block content %}
+<script>
+window.__WMS_DATA = {
+    productos: {{ productos_json | tojson }},
+    ubicaciones: {{ ubicaciones_json | tojson }},
+    seriales: {{ seriales_json | tojson }}
+};
+
+function movFormState() {
+    return {
+        accion: 'entrada',
+        // Entrada
+        eProdQuery: '',
+        eProdId: '',
+        eProdOpen: false,
+        eSerial: '',
+        eSerialOpen: false,
+        eUbic: '',
+        eUbicOpen: false,
+        // Reubicacion
+        rSerial: '',
+        rSerialOpen: false,
+        rUbic: '',
+        rUbicOpen: false,
+        // Ajuste
+        aSerial: '',
+        aSerialOpen: false,
+        aUbic: '',
+        aUbicOpen: false,
+        // Trocado
+        tReg: '',
+        tRegOpen: false,
+        tFis: '',
+        tFisOpen: false,
+        tUbic: '',
+        tUbicOpen: false,
+
+        filterProductos(q) {
+            const s = (q || '').trim().toLowerCase();
+            if (!s) return window.__WMS_DATA.productos.slice(0, 12);
+            return window.__WMS_DATA.productos.filter(p =>
+                p.referencia.toLowerCase().includes(s) || p.nombre.toLowerCase().includes(s)
+            ).slice(0, 12);
+        },
+        selectProducto(p) {
+            this.eProdId = String(p.id);
+            this.eProdQuery = `${p.referencia} — ${p.nombre}`;
+            this.eProdOpen = false;
+        },
+        filterSerialesEntrada(q) {
+            const s = (q || '').trim().toLowerCase();
+            let list = window.__WMS_DATA.seriales;
+            if (this.eProdId) {
+                list = list.filter(x => String(x.producto_id) === String(this.eProdId));
+            }
+            if (s) {
+                list = list.filter(x => x.serial.toLowerCase().includes(s));
+            }
+            return list.slice(0, 12);
+        },
+        filterSeriales(q, onlyBodega = false) {
+            const s = (q || '').trim().toLowerCase();
+            let list = window.__WMS_DATA.seriales;
+            if (onlyBodega) list = list.filter(x => x.estado === 'EN_BODEGA');
+            if (!s) return list.slice(0, 12);
+            return list.filter(x =>
+                x.serial.toLowerCase().includes(s) ||
+                x.referencia.toLowerCase().includes(s) ||
+                x.nombre.toLowerCase().includes(s)
+            ).slice(0, 12);
+        },
+        filterUbicaciones(q) {
+            const s = (q || '').trim().toLowerCase().replace(/-/g, '');
+            if (!s) return window.__WMS_DATA.ubicaciones.slice(0, 12);
+            return window.__WMS_DATA.ubicaciones.filter(u =>
+                u.codigo_normalizado.toLowerCase().includes(s) || u.codigo.toLowerCase().includes(s)
+            ).slice(0, 12);
+        }
+    };
+}
+</script>
+
+<div x-data="movFormState()" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;border-bottom:1px solid var(--border-hairline);padding-bottom:0.9rem;margin-bottom:1.15rem;">
+            <button type="button" @click="accion = 'entrada'" :class="accion === 'entrada' ? 'btn btn-success' : 'btn btn-ghost'">Entrada</button>
+            <button type="button" @click="accion = 'reubicacion'" :class="accion === 'reubicacion' ? 'btn btn-accent' : 'btn btn-ghost'">Reubicación</button>
+            <button type="button" @click="accion = 'ajuste'" :class="accion === 'ajuste' ? 'btn btn-warning' : 'btn btn-ghost'">Ajuste</button>
+            <button type="button" @click="accion = 'trocado'" :class="accion === 'trocado' ? 'btn btn-danger' : 'btn btn-ghost'">Serial Trocado</button>
+        </div>
+
+        <!-- 1. ENTRADA -->
+        <form x-show="accion === 'entrada'" method="post" action="/movimientos/entrada" class="form-grid">
+            <input type="hidden" name="producto_id" :value="eProdId">
+
+            <div class="suggest-wrap" @click.away="eProdOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="e_prod" type="text" name="producto_texto" x-model="eProdQuery"
+                        @focus="eProdOpen = true" @input="eProdOpen = true; eProdId = ''" required placeholder=" ">
+                    <label for="e_prod">Producto (Referencia o Nombre)</label>
+                </div>
+                <div class="suggest-list" x-show="eProdOpen && filterProductos(eProdQuery).length > 0" x-cloak>
+                    <template x-for="p in filterProductos(eProdQuery)" :key="p.id">
+                        <button type="button" class="suggest-item" @click="selectProducto(p)">
+                            <strong class="font-mono" x-text="p.referencia"></strong>
+                            <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="p.nombre + ' · ' + p.tipo"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="suggest-wrap" @click.away="eSerialOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="e_ser" type="text" name="serial" x-model="eSerial"
+                        @focus="eSerialOpen = true" @input="eSerialOpen = true" required placeholder=" " class="font-mono">
+                    <label for="e_ser">Serial (Nuevo o existente)</label>
+                </div>
+                <div class="suggest-list" x-show="eSerialOpen && filterSerialesEntrada(eSerial).length > 0" x-cloak>
+                    <template x-for="s in filterSerialesEntrada(eSerial)" :key="s.serial">
+                        <button type="button" class="suggest-item" @click="eSerial = s.serial; eSerialOpen = false">
+                            <strong class="font-mono" x-text="s.serial"></strong>
+                            <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="s.estado + (s.ubicacion ? ' · ' + s.ubicacion : '')"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="suggest-wrap" @click.away="eUbicOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="e_ub" type="text" name="ubicacion_codigo" x-model="eUbic"
+                        @focus="eUbicOpen = true" @input="eUbicOpen = true" required placeholder=" " class="font-mono">
+                    <label for="e_ub">Ubicación Destino</label>
+                </div>
+                <div class="suggest-list" x-show="eUbicOpen && filterUbicaciones(eUbic).length > 0" x-cloak>
+                    <template x-for="u in filterUbicaciones(eUbic)" :key="u.id">
+                        <button type="button" class="suggest-item" @click="eUbic = u.codigo; eUbicOpen = false">
+                            <strong class="font-mono" x-text="u.codigo"></strong>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+                <input id="e_mot" type="text" name="motivo" placeholder=" ">
+                <label for="e_mot">Motivo</label>
+            </div>
+
+            <div style="display:flex;align-items:center;">
+                <button type="submit" class="btn btn-success" style="width:100%;">Registrar Entrada</button>
+            </div>
+        </form>
+
+        <!-- 2. REUBICACIÓN -->
+        <form x-show="accion === 'reubicacion'" x-cloak method="post" action="/movimientos/reubicacion" class="form-grid">
+            <div class="suggest-wrap" @click.away="rSerialOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="r_ser" type="text" name="serial" x-model="rSerial"
+                        @focus="rSerialOpen = true" @input="rSerialOpen = true" required placeholder=" " class="font-mono">
+                    <label for="r_ser">Serial en bodega</label>
+                </div>
+                <div class="suggest-list" x-show="rSerialOpen && filterSeriales(rSerial, true).length > 0" x-cloak>
+                    <template x-for="s in filterSeriales(rSerial, true)" :key="s.serial">
+                        <button type="button" class="suggest-item" @click="rSerial = s.serial; rSerialOpen = false">
+                            <strong class="font-mono" x-text="s.serial"></strong>
+                            <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="s.referencia + ' · ' + s.nombre + ' · ' + s.ubicacion"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="suggest-wrap" @click.away="rUbicOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="r_ub" type="text" name="ubicacion_destino_codigo" x-model="rUbic"
+                        @focus="rUbicOpen = true" @input="rUbicOpen = true" required placeholder=" " class="font-mono">
+                    <label for="r_ub">Nueva ubicación</label>
+                </div>
+                <div class="suggest-list" x-show="rUbicOpen && filterUbicaciones(rUbic).length > 0" x-cloak>
+                    <template x-for="u in filterUbicaciones(rUbic)" :key="u.id">
+                        <button type="button" class="suggest-item" @click="rUbic = u.codigo; rUbicOpen = false">
+                            <strong class="font-mono" x-text="u.codigo"></strong>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+                <input id="r_mot" type="text" name="motivo" placeholder=" ">
+                <label for="r_mot">Motivo</label>
+            </div>
+
+            <div style="display:flex;align-items:center;">
+                <button type="submit" class="btn btn-accent" style="width:100%;">Reubicar</button>
+            </div>
+        </form>
+
+        <!-- 3. AJUSTES -->
+        <form x-show="accion === 'ajuste'" x-cloak method="post" action="/movimientos/ajuste" class="form-grid">
+            <div class="field" style="margin-bottom:0;">
+                <select id="a_tipo" name="tipo_ajuste">
+                    <option value="AJUSTE_STOCK">Ajuste de stock</option>
+                    <option value="AJUSTE_ERROR_OPERACION">Error en operación</option>
+                    <option value="AJUSTE_ERROR_DESPACHO">Error en despacho</option>
+                </select>
+                <label for="a_tipo">Tipo</label>
+            </div>
+
+            <div class="suggest-wrap" @click.away="aSerialOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="a_ser" type="text" name="serial" x-model="aSerial"
+                        @focus="aSerialOpen = true" @input="aSerialOpen = true" required placeholder=" " class="font-mono">
+                    <label for="a_ser">Serial</label>
+                </div>
+                <div class="suggest-list" x-show="aSerialOpen && filterSeriales(aSerial).length > 0" x-cloak>
+                    <template x-for="s in filterSeriales(aSerial)" :key="s.serial">
+                        <button type="button" class="suggest-item" @click="aSerial = s.serial; aSerialOpen = false">
+                            <strong class="font-mono" x-text="s.serial"></strong>
+                            <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="s.estado + ' · ' + s.referencia + ' · ' + (s.ubicacion || 'Sin ubic.')"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+                <select id="a_est" name="nuevo_estado">
+                    <option value="EN_BODEGA">EN_BODEGA</option>
+                    <option value="BLOQUEADO">BLOQUEADO</option>
+                    <option value="DESPACHADO">DESPACHADO</option>
+                    <option value="BAJA">BAJA</option>
+                </select>
+                <label for="a_est">Nuevo estado</label>
+            </div>
+
+            <div class="suggest-wrap" @click.away="aUbicOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="a_ub" type="text" name="ubicacion_destino_codigo" x-model="aUbic"
+                        @focus="aUbicOpen = true" @input="aUbicOpen = true" placeholder=" " class="font-mono">
+                    <label for="a_ub">Ubicación</label>
+                </div>
+                <div class="suggest-list" x-show="aUbicOpen && filterUbicaciones(aUbic).length > 0" x-cloak>
+                    <template x-for="u in filterUbicaciones(aUbic)" :key="u.id">
+                        <button type="button" class="suggest-item" @click="aUbic = u.codigo; aUbicOpen = false">
+                            <strong class="font-mono" x-text="u.codigo"></strong>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+                <input id="a_mot" type="text" name="motivo" required placeholder=" ">
+                <label for="a_mot">Motivo</label>
+            </div>
+
+            <div style="display:flex;align-items:center;">
+                <button type="submit" class="btn btn-warning" style="width:100%;">Aplicar Ajuste</button>
+            </div>
+        </form>
+
+        <!-- 4. SERIAL TROCADO -->
+        <form x-show="accion === 'trocado'" x-cloak method="post" action="/movimientos/serial-trocado" class="form-grid">
+            <div class="suggest-wrap" @click.away="tRegOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="t_reg" type="text" name="serial_registrado" x-model="tReg"
+                        @focus="tRegOpen = true" @input="tRegOpen = true" required placeholder=" " class="font-mono">
+                    <label for="t_reg">Serial registrado por error</label>
+                </div>
+                <div class="suggest-list" x-show="tRegOpen && filterSeriales(tReg).length > 0" x-cloak>
+                    <template x-for="s in filterSeriales(tReg)" :key="s.serial">
+                        <button type="button" class="suggest-item" @click="tReg = s.serial; tRegOpen = false">
+                            <strong class="font-mono" x-text="s.serial"></strong>
+                            <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="s.estado + ' · ' + s.referencia + ' · ' + s.nombre"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="suggest-wrap" @click.away="tFisOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="t_fis" type="text" name="serial_fisico" x-model="tFis"
+                        @focus="tFisOpen = true" @input="tFisOpen = true" required placeholder=" " class="font-mono">
+                    <label for="t_fis">Serial físico que salió</label>
+                </div>
+                <div class="suggest-list" x-show="tFisOpen && filterSeriales(tFis, true).length > 0" x-cloak>
+                    <template x-for="s in filterSeriales(tFis, true)" :key="s.serial">
+                        <button type="button" class="suggest-item" @click="tFis = s.serial; tFisOpen = false">
+                            <strong class="font-mono" x-text="s.serial"></strong>
+                            <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="s.referencia + ' · ' + s.nombre + ' · ' + s.ubicacion"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="suggest-wrap" @click.away="tUbicOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="t_ub" type="text" name="ubicacion_retorno_codigo" x-model="tUbic"
+                        @focus="tUbicOpen = true" @input="tUbicOpen = true" required placeholder=" " class="font-mono">
+                    <label for="t_ub">Ubicación física de retorno</label>
+                </div>
+                <div class="suggest-list" x-show="tUbicOpen && filterUbicaciones(tUbic).length > 0" x-cloak>
+                    <template x-for="u in filterUbicaciones(tUbic)" :key="u.id">
+                        <button type="button" class="suggest-item" @click="tUbic = u.codigo; tUbicOpen = false">
+                            <strong class="font-mono" x-text="u.codigo"></strong>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+                <input id="t_mot" type="text" name="motivo" required placeholder=" ">
+                <label for="t_mot">Motivo del cruce</label>
+            </div>
+
+            <div style="display:flex;align-items:center;">
+                <button type="submit" class="btn btn-danger" style="width:100%;">Resolver Cruce</button>
+            </div>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Tipo</th>
+                        <th>Serial</th>
+                        <th>Origen</th>
+                        <th>Destino</th>
+                        <th>Motivo</th>
+                        <th>Usuario</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for m in movimientos %}
+                    <tr>
+                        <td style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">{{ m.created_at.strftime('%Y-%m-%d %H:%M') if m.created_at else '' }}</td>
+                        <td>
+                            <span class="badge {% if m.tipo_movimiento == 'ENTRADA' %}badge-success{% elif m.tipo_movimiento == 'SALIDA' %}badge-info{% elif m.tipo_movimiento == 'SERIAL_TROCADO' %}badge-danger{% else %}badge-warning{% endif %}">
+                                {{ m.tipo_movimiento }}
+                            </span>
+                        </td>
+                        <td class="font-mono" style="font-weight:600;">
+                            <a href="/inventario/serial/{{ m.serial_id }}" style="color:inherit;text-decoration:none;">
+                                {{ m.serial_obj.serial if m.serial_obj else m.serial_id }}
+                            </a>
+                        </td>
+                        <td class="font-mono" style="font-size:0.8rem;white-space:nowrap;">
+                            {% if m.ubicacion_origen %}
+                                {{ m.ubicacion_origen.codigo }}
+                            {% elif m.tipo_movimiento == 'ENTRADA' %}
+                                <span class="badge badge-neutral">INGRESO</span>
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+                        <td class="font-mono" style="font-size:0.8rem;white-space:nowrap;">
+                            {% if m.ubicacion_destino %}
+                                {{ m.ubicacion_destino.codigo }}
+                            {% elif m.despacho_id %}
+                                <span class="badge badge-info">DESP #{{ m.despacho_id }}</span>
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+                        <td style="font-size:0.8rem;">{{ m.motivo or '' }}</td>
+                        <td style="font-size:0.8rem;">{{ m.usuario.username if m.usuario else '' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

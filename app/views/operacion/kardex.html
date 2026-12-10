@@ -1,0 +1,77 @@
+{% extends "layouts/base.html" %}
+{% block title %}Kardex — {{ app_name }}{% endblock %}
+{% block header_title %}Kardex{% endblock %}
+
+{% block header_actions %}
+<a href="/movimientos/exportar" class="btn btn-success">
+    <i data-lucide="file-spreadsheet" style="width:15px;height:15px;"></i> Excel
+</a>
+{% endblock %}
+
+{% block content %}
+<div style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div class="card">
+        <form method="get" action="/kardex" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;">
+            <div class="field" style="min-width:170px;margin-bottom:0;">
+                <select id="tipo" name="tipo">
+                    <option value="serial" {{ 'selected' if tipo == 'serial' else '' }}>Serial</option>
+                    <option value="referencia" {{ 'selected' if tipo == 'referencia' else '' }}>Referencia</option>
+                </select>
+                <label for="tipo">Consultar por</label>
+            </div>
+            <div class="field" style="flex:1;min-width:240px;margin-bottom:0;">
+                <input id="q" type="text" name="q" value="{{ q }}" placeholder=" ">
+                <label for="q">Serial o referencia</label>
+            </div>
+            <button type="submit" class="btn btn-accent">
+                <i data-lucide="search" style="width:15px;height:15px;"></i> Consultar
+            </button>
+            {% if q %}
+            <a href="/kardex" class="btn btn-ghost">Limpiar</a>
+            {% endif %}
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Tipo</th>
+                        <th>Serial</th>
+                        <th>Referencia</th>
+                        <th>Origen → Destino</th>
+                        <th>Motivo</th>
+                        <th>Usuario</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for m in movimientos %}
+                    <tr>
+                        <td style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">{{ m.created_at.strftime('%Y-%m-%d %H:%M') if m.created_at else '' }}</td>
+                        <td>
+                            <span class="badge {% if m.tipo_movimiento == 'ENTRADA' %}badge-success{% elif m.tipo_movimiento == 'SALIDA' %}badge-info{% elif m.tipo_movimiento == 'SERIAL_TROCADO' %}badge-danger{% else %}badge-warning{% endif %}">
+                                {{ m.tipo_movimiento }}
+                            </span>
+                        </td>
+                        <td class="font-mono" style="font-weight:600;">
+                            <a href="/inventario/serial/{{ m.serial_id }}" style="color:inherit;text-decoration:none;">
+                                {{ m.serial_obj.serial if m.serial_obj else m.serial_id }}
+                            </a>
+                        </td>
+                        <td class="font-mono" style="font-size:0.8rem;">{{ m.serial_obj.producto.referencia if m.serial_obj and m.serial_obj.producto else '' }}</td>
+                        <td class="font-mono" style="font-size:0.8rem;white-space:nowrap;">
+                            {{ m.ubicacion_origen.codigo if m.ubicacion_origen else '—' }} →
+                            {{ m.ubicacion_destino.codigo if m.ubicacion_destino else ('DESP #' ~ m.despacho_id if m.despacho_id else '—') }}
+                        </td>
+                        <td style="font-size:0.8rem;">{{ m.motivo or '' }}</td>
+                        <td style="font-size:0.8rem;">{{ m.usuario.username if m.usuario else '' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

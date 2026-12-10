@@ -1,0 +1,68 @@
+{% extends "layouts/base.html" %}
+{% block title %}Kardex {{ serial_obj.serial }} — {{ app_name }}{% endblock %}
+{% block header_title %}Kardex Inmutable del Serial{% endblock %}
+
+{% block header_actions %}
+<a href="/inventario" class="btn btn-ghost">
+    <i data-lucide="arrow-left" style="width:15px;height:15px;"></i> Volver al Inventario
+</a>
+{% endblock %}
+
+{% block content %}
+<div class="grid-kpis">
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;">Serial</div>
+        <div class="font-mono" style="font-size:1.15rem;font-weight:700;margin-top:0.2rem;">{{ serial_obj.serial }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;">Producto</div>
+        <div style="font-weight:600;margin-top:0.2rem;">{{ serial_obj.producto.referencia }} — {{ serial_obj.producto.nombre }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;">Estado Actual</div>
+        <div style="font-weight:700;color:var(--accent);margin-top:0.2rem;">{{ serial_obj.estado }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;">Ubicación Actual</div>
+        <div class="font-mono" style="font-weight:700;margin-top:0.2rem;">{{ serial_obj.ubicacion.codigo if serial_obj.ubicacion else 'Fuera de bodega' }}</div>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 1rem;font-size:0.95rem;font-weight:600;display:flex;align-items:center;gap:0.5rem;">
+        <i data-lucide="shield-check" style="width:16px;height:16px;color:var(--success);"></i> Historial Cronológico Inmutable
+    </h2>
+    <div class="table-wrap">
+        <table data-datatable class="wms-table">
+            <thead>
+                <tr>
+                    <th>Mov ID</th>
+                    <th>Op ID</th>
+                    <th>Tipo</th>
+                    <th>Origen</th>
+                    <th>Destino</th>
+                    <th>Despacho</th>
+                    <th>Motivo</th>
+                    <th>Usuario</th>
+                    <th>Fecha</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in movimientos %}
+                <tr>
+                    <td class="font-mono" style="color:var(--text-muted);">#{{ m.id }}</td>
+                    <td class="font-mono" style="color:var(--text-muted);">OP-{{ m.operacion_id }}</td>
+                    <td style="font-weight:600;font-size:0.78rem;">{{ m.tipo_movimiento }}</td>
+                    <td class="font-mono" style="font-size:0.78rem;">{{ m.ubicacion_origen.codigo if m.ubicacion_origen else '—' }}</td>
+                    <td class="font-mono" style="font-size:0.78rem;">{{ m.ubicacion_destino.codigo if m.ubicacion_destino else '—' }}</td>
+                    <td class="font-mono" style="font-size:0.78rem;">{{ '#' ~ m.despacho_id if m.despacho_id else '—' }}</td>
+                    <td style="font-size:0.78rem;">{{ m.motivo or '' }}</td>
+                    <td style="font-size:0.78rem;">{{ m.usuario.username if m.usuario else '' }}</td>
+                    <td style="font-size:0.78rem;color:var(--text-muted);">{{ m.created_at.strftime('%Y-%m-%d %H:%M:%S') if m.created_at else '' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

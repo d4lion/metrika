@@ -1,0 +1,300 @@
+{% extends "layouts/base.html" %}
+{% block title %}{{ conteo.titulo }} — {{ app_name }}{% endblock %}
+{% block header_title %}{{ conteo.titulo }}{% endblock %}
+
+{% block header_actions %}
+<a href="/conteos" class="btn btn-ghost">← Volver</a>
+{% endblock %}
+
+{% block content %}
+{% set pct = ((resumen.total - resumen.pendientes) * 100 // resumen.total) if resumen.total > 0 else 0 %}
+{% set editable = conteo.estado in ['PENDIENTE', 'EN_PROGRESO'] %}
+
+<script>
+window.__CONTEO_DATA = {
+    ubicaciones: {{ todas_ubicaciones_json | tojson }},
+    seriales: {{ seriales_sugerencia_json | tojson }}
+};
+
+function rutaNavState() {
+    return {
+        irQuery: '',
+        irOpen: false,
+        desdeQuery: {{ desde | tojson }},
+        desdeOpen: false,
+        hastaQuery: {{ hasta | tojson }},
+        hastaOpen: false,
+        filterUbic(q) {
+            const s = (q || '').trim().toLowerCase().replace(/-/g, '');
+            if (!s) return window.__CONTEO_DATA.ubicaciones.slice(0, 15);
+            return window.__CONTEO_DATA.ubicaciones.filter(u =>
+                u.codigo_normalizado.toLowerCase().includes(s) || u.codigo.toLowerCase().includes(s)
+            ).slice(0, 15);
+        },
+        saltarA(u) {
+            this.irQuery = u.codigo;
+            this.irOpen = false;
+            const el = document.getElementById('ubic-' + u.codigo_normalizado);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                el.style.borderColor = 'var(--accent)';
+                setTimeout(() => { el.style.borderColor = ''; }, 1800);
+            }
+        }
+    };
+}
+
+function cardScannerState(ubicNorm, ubicCodigo) {
+    return {
+        ubicNorm: ubicNorm,
+        ubicCodigo: ubicCodigo,
+        q: '',
+        open: false,
+        elegido: null,
+        filterItems(query) {
+            const tokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+            if (tokens.length === 0) return [];
+            const matches = window.__CONTEO_DATA.seriales.filter(item => {
+                const hay = (item.serial + ' ' + item.referencia + ' ' + item.nombre).toLowerCase();
+                return tokens.every(t => hay.includes(t));
+            });
+            // Priorizar los marcados como FALTANTE o en otra ubicación
+            matches.sort((a, b) => (b.faltante ? 1 : 0) - (a.faltante ? 1 : 0));
+            return matches.slice(0, 12);
+        },
+        seleccionar(item) {
+            this.q = item.serial;
+            this.elegido = item;
+            this.open = false;
+        },
+        esDeOtraUbicacion() {
+            return this.elegido && this.elegido.ubicacion_norm && this.elegido.ubicacion_norm !== this.ubicNorm;
+        }
+    };
+}
+</script>
+
+<div style="display:flex;flex-direction:column;gap:1.25rem;">
+    <!-- Barra de estado, progreso y cierre -->
+    <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;">
+        <div style="flex:1;min-width:240px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.65rem;margin-bottom:0.5rem;">
+                <span class="badge badge-info">{{ conteo.estado }}</span>
+                <span style="font-size:0.84rem;color:var(--text-secondary);">Responsable: <strong>{{ conteo.asignado_a.nombre if conteo.asignado_a else '' }}</strong></span>
+                <span class="font-mono" style="font-size:0.82rem;color:var(--text-muted);">
+                    {{ resumen.confirmados }} ok · {{ resumen.reubicados }} reub. · {{ resumen.faltantes }} falt. · {{ resumen.pendientes }} pend.
+                </span>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" style="width:{{ pct }}%;"></div>
+            </div>
+        </div>
+
+        {% if editable %}
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+            <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
+                <input type="hidden" name="accion" value="AJUSTAR">
+                <button type="submit" class="btn btn-success">Cerrar y Ajustar</button>
+            </form>
+            <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
+                <input type="hidden" name="accion" value="CERRAR_SIN_AJUSTE">
+                <button type="submit" class="btn btn-primary">Cerrar sin Ajuste</button>
+            </form>
+            <form method="post" action="/conteos/{{ conteo.id }}/cerrar">
+                <input type="hidden" name="accion" value="CANCELAR">
+                <button type="submit" class="btn btn-ghost">Cancelar</button>
+            </form>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Salto a ubicación exacta y tramo Desde -> Hasta -->
+    <div x-data="rutaNavState()" class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:center;">
+            <!-- Salto rápido -->
+            <div class="suggest-wrap" style="min-width:220px;flex:1;" @click.away="irOpen = false">
+                <div class="field" style="margin-bottom:0;">
+                    <input id="ir_ubic" type="text" x-model="irQuery"
+                        @focus="irOpen = true" @input="irOpen = true" placeholder=" " class="font-mono">
+                    <label for="ir_ubic">Ir a ubicación exacta</label>
+                </div>
+                <div class="suggest-list" x-show="irOpen && filterUbic(irQuery).length > 0" x-cloak>
+                    <template x-for="u in filterUbic(irQuery)" :key="u.codigo_normalizado">
+                        <button type="button" class="suggest-item" @click="saltarA(u)">
+                            <div style="display:flex;justify-content:space-between;width:100%;">
+                                <strong class="font-mono" x-text="u.codigo"></strong>
+                                <span class="badge badge-neutral" x-text="'#' + u.orden + ' · ' + u.cantidad + ' uds'"></span>
+                            </div>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Filtro tramo Desde -> Hasta -->
+            <form method="get" action="/conteos/{{ conteo.id }}/ejecutar" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;flex:2;">
+                <div class="suggest-wrap" style="min-width:170px;flex:1;" @click.away="desdeOpen = false">
+                    <div class="field" style="margin-bottom:0;">
+                        <input id="r_desde" type="text" name="desde" x-model="desdeQuery"
+                            @focus="desdeOpen = true" @input="desdeOpen = true" placeholder=" " class="font-mono">
+                        <label for="r_desde">Desde ubicación</label>
+                    </div>
+                    <div class="suggest-list" x-show="desdeOpen && filterUbic(desdeQuery).length > 0" x-cloak>
+                        <template x-for="u in filterUbic(desdeQuery)" :key="'d-' + u.codigo_normalizado">
+                            <button type="button" class="suggest-item" @click="desdeQuery = u.codigo; desdeOpen = false">
+                                <strong class="font-mono" x-text="u.codigo"></strong>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="suggest-wrap" style="min-width:170px;flex:1;" @click.away="hastaOpen = false">
+                    <div class="field" style="margin-bottom:0;">
+                        <input id="r_hasta" type="text" name="hasta" x-model="hastaQuery"
+                            @focus="hastaOpen = true" @input="hastaOpen = true" placeholder=" " class="font-mono">
+                        <label for="r_hasta">Hasta ubicación</label>
+                    </div>
+                    <div class="suggest-list" x-show="hastaOpen && filterUbic(hastaQuery).length > 0" x-cloak>
+                        <template x-for="u in filterUbic(hastaQuery)" :key="'h-' + u.codigo_normalizado">
+                            <button type="button" class="suggest-item" @click="hastaQuery = u.codigo; hastaOpen = false">
+                                <strong class="font-mono" x-text="u.codigo"></strong>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-accent">Filtrar tramo</button>
+                {% if desde or hasta %}
+                <a href="/conteos/{{ conteo.id }}/ejecutar" class="btn btn-ghost">Ver toda la ruta</a>
+                {% endif %}
+            </form>
+        </div>
+    </div>
+
+    <!-- Tarjetas de ubicaciones apiladas hacia abajo -->
+    <div style="display:flex;flex-direction:column;gap:1rem;">
+        {% for paso in pasos %}
+        {% set ub_norm = paso.ubicacion.codigo_normalizado %}
+        {% set anchor_id = "ubic-" ~ ub_norm %}
+        <div id="{{ anchor_id }}" class="card" style="scroll-margin-top:80px;transition:border-color 0.3s ease;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;padding-bottom:0.85rem;border-bottom:1px solid var(--border-hairline);margin-bottom:0.9rem;">
+                <div style="display:flex;align-items:center;gap:0.75rem;">
+                    <span class="badge badge-neutral font-mono">#{{ paso.orden }} / {{ total_ubicaciones }}</span>
+                    <span class="font-mono" style="font-size:1.25rem;font-weight:700;color:var(--text-primary);">{{ paso.ubicacion.codigo }}</span>
+                </div>
+                <span style="font-size:0.8rem;color:var(--text-muted);">{{ paso['items'] | length }} unidades</span>
+            </div>
+
+            {% if editable %}
+            <!-- Buscador aproximado por nombre / referencia / serial y sugerencia de cambio de ubicación -->
+            <div x-data="cardScannerState('{{ ub_norm }}', '{{ paso.ubicacion.codigo }}')" style="margin-bottom:1rem;">
+                <form method="post" action="/conteos/{{ conteo.id }}/escanear" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;">
+                    <input type="hidden" name="ubicacion_id" value="{{ paso.ubicacion.id }}">
+                    <input type="hidden" name="orden_ruta" value="{{ paso.orden }}">
+                    <input type="hidden" name="desde" value="{{ desde }}">
+                    <input type="hidden" name="hasta" value="{{ hasta }}">
+                    <input type="hidden" name="anchor" value="{{ anchor_id }}">
+
+                    <div class="suggest-wrap" style="flex:1;min-width:240px;" @click.away="open = false">
+                        <div class="field" style="margin-bottom:0;">
+                            <input id="scan_{{ ub_norm }}" type="text" name="serial" x-model="q"
+                                @focus="open = true" @input="open = true; elegido = null" required placeholder=" " class="font-mono">
+                            <label for="scan_{{ ub_norm }}">Buscar o escanear (serial, referencia o nombre aproximado)</label>
+                        </div>
+                        <div class="suggest-list" x-show="open && filterItems(q).length > 0" x-cloak>
+                            <template x-for="item in filterItems(q)" :key="item.serial">
+                                <button type="button" class="suggest-item" @click="seleccionar(item)">
+                                    <div style="display:flex;justify-content:space-between;width:100%;gap:0.5rem;">
+                                        <strong class="font-mono" x-text="item.serial"></strong>
+                                        <span class="badge"
+                                            :class="item.faltante ? 'badge-danger' : (item.ubicacion_norm === ubicNorm ? 'badge-success' : 'badge-warning')"
+                                            x-text="item.faltante ? ('FALTANTE en ' + item.ubicacion) : ('En: ' + (item.ubicacion || 'Sin ubic.'))">
+                                        </span>
+                                    </div>
+                                    <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="item.referencia + ' · ' + item.nombre"></span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <button type="submit" name="mover_ahora" value="" class="btn btn-primary">Confirmar aquí</button>
+                    <button type="submit" name="mover_ahora" value="1" x-show="esDeOtraUbicacion()" x-cloak class="btn btn-warning">
+                        Mover a {{ paso.ubicacion.codigo }} ahora
+                    </button>
+                </form>
+
+                <!-- Sugerencia explícita de traslado cuando el producto estaba en otra ubicación o faltante -->
+                <div x-show="esDeOtraUbicacion()" x-cloak class="alert alert-ok" style="margin-top:0.65rem;margin-bottom:0;background:var(--warning-soft);border-color:#fde68a;color:#92400e;">
+                    <span style="font-size:0.82rem;">
+                        Sugerencia de traslado: <strong class="font-mono" x-text="elegido ? elegido.serial : ''"></strong> figura en
+                        <strong class="font-mono" x-text="elegido ? elegido.ubicacion : ''"></strong>
+                        <span x-show="elegido && elegido.faltante">(marcado FALTANTE)</span>. Puedes usar <strong>Mover a {{ paso.ubicacion.codigo }} ahora</strong> para registrar la reubicación de inmediato.
+                    </span>
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="table-wrap" style="min-height:auto;">
+                <table class="wms-table">
+                    <thead>
+                        <tr>
+                            <th>Serial</th>
+                            <th>Referencia</th>
+                            <th>Producto</th>
+                            <th>Estado</th>
+                            {% if editable %}<th style="text-align:right;">Acción</th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in paso['items'] %}
+                        <tr>
+                            <td class="font-mono" style="font-weight:600;">{{ item.serial_esperado }}</td>
+                            <td class="font-mono" style="font-size:0.8rem;">{{ item.referencia_esperada }}</td>
+                            <td>
+                                <div>{{ item.nombre_esperado }}</div>
+                                {% if item.observacion %}
+                                <div style="font-size:0.75rem;color:var(--text-muted);">{{ item.observacion }}</div>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="badge
+                                    {% if item.estado_item == 'CONFIRMADO' %}badge-success
+                                    {% elif item.estado_item == 'REUBICADO_AQUI' %}badge-info
+                                    {% elif item.estado_item == 'FALTANTE' %}badge-danger
+                                    {% else %}badge-neutral{% endif %}">
+                                    {{ item.estado_item }}
+                                </span>
+                            </td>
+                            {% if editable %}
+                            <td style="text-align:right;white-space:nowrap;">
+                                {% if item.estado_item != 'REUBICADO_AQUI' %}
+                                <form method="post" action="/conteos/{{ conteo.id }}/detalle/{{ item.id }}" style="display:inline;">
+                                    <input type="hidden" name="desde" value="{{ desde }}">
+                                    <input type="hidden" name="hasta" value="{{ hasta }}">
+                                    <input type="hidden" name="anchor" value="{{ anchor_id }}">
+                                    <input type="hidden" name="estado_item" value="CONFIRMADO">
+                                    <button type="submit" class="btn btn-success" style="min-height:30px;padding:0.25rem 0.65rem;font-size:0.78rem;">Confirmar</button>
+                                </form>
+                                <form method="post" action="/conteos/{{ conteo.id }}/detalle/{{ item.id }}" style="display:inline;margin-left:0.25rem;">
+                                    <input type="hidden" name="desde" value="{{ desde }}">
+                                    <input type="hidden" name="hasta" value="{{ hasta }}">
+                                    <input type="hidden" name="anchor" value="{{ anchor_id }}">
+                                    <input type="hidden" name="estado_item" value="FALTANTE">
+                                    <button type="submit" class="btn btn-danger" style="min-height:30px;padding:0.25rem 0.65rem;font-size:0.78rem;">Faltante</button>
+                                </form>
+                                {% endif %}
+                            </td>
+                            {% endif %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% else %}
+        <div class="card" style="text-align:center;color:var(--text-muted);padding:2rem;">
+            No hay ubicaciones en el tramo seleccionado.
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,221 @@
+{% extends "layouts/base.html" %}
+{% block title %}Despachos — {{ app_name }}{% endblock %}
+{% block header_title %}Despachos{% endblock %}
+
+{% block header_actions %}
+<a href="/despachos/exportar" class="btn btn-success">
+    <i data-lucide="file-spreadsheet" style="width:15px;height:15px;"></i> Excel
+</a>
+{% endblock %}
+
+{% block content %}
+<script>
+window.__DESPACHO_DATA = {
+    seriales: {{ seriales_bodega_json | tojson }},
+    municipios: {{ municipios_valle | tojson }}
+};
+
+function despachoFormState() {
+    return {
+        openForm: false,
+        munQuery: '',
+        munOpen: false,
+        serQuery: '',
+        serOpen: false,
+        seleccionados: [],
+
+        filterMunicipios(q) {
+            const s = (q || '').trim().toLowerCase();
+            if (!s) return window.__DESPACHO_DATA.municipios;
+            return window.__DESPACHO_DATA.municipios.filter(m => m.toLowerCase().includes(s));
+        },
+        filterSeriales(q) {
+            const s = (q || '').trim().toLowerCase();
+            const yaElegidos = new Set(this.seleccionados.map(x => x.serial));
+            let list = window.__DESPACHO_DATA.seriales.filter(x => !yaElegidos.has(x.serial));
+            if (s) {
+                list = list.filter(x =>
+                    x.serial.toLowerCase().includes(s) ||
+                    x.referencia.toLowerCase().includes(s) ||
+                    x.nombre.toLowerCase().includes(s) ||
+                    x.ubicacion.toLowerCase().includes(s)
+                );
+            }
+            return list.slice(0, 12);
+        },
+        agregarSerial(item) {
+            if (!item) return;
+            if (!this.seleccionados.some(x => x.serial === item.serial)) {
+                this.seleccionados.push(item);
+            }
+            this.serQuery = '';
+            this.serOpen = false;
+        },
+        agregarDesdeInput() {
+            const clean = (this.serQuery || '').trim().toUpperCase().replace(/\s+/g, '');
+            if (!clean) return;
+            const match = window.__DESPACHO_DATA.seriales.find(x => x.serial === clean);
+            if (match) {
+                this.agregarSerial(match);
+            } else {
+                const sugeridos = this.filterSeriales(this.serQuery);
+                if (sugeridos.length === 1) {
+                    this.agregarSerial(sugeridos[0]);
+                } else {
+                    if (!this.seleccionados.some(x => x.serial === clean)) {
+                        this.seleccionados.push({ serial: clean, referencia: '', nombre: 'Serial digitado', ubicacion: '' });
+                    }
+                    this.serQuery = '';
+                    this.serOpen = false;
+                }
+            }
+        },
+        quitarSerial(serial) {
+            this.seleccionados = this.seleccionados.filter(x => x.serial !== serial);
+        }
+    };
+}
+</script>
+
+<div x-data="despachoFormState()" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div style="display:flex;justify-content:flex-end;">
+        <button type="button" @click="openForm = !openForm" class="btn btn-accent">
+            <i data-lucide="plus" style="width:15px;height:15px;"></i>
+            <span x-text="openForm ? 'Cerrar' : 'Nuevo Despacho'"></span>
+        </button>
+    </div>
+
+    <div x-show="openForm" x-cloak class="card">
+        <form method="post" action="/despachos/crear" style="display:flex;flex-direction:column;gap:1.15rem;">
+            <div class="form-grid">
+                <div class="field" style="margin-bottom:0;">
+                    <select id="d_tipo" name="tipo_salida" required>
+                        <option value="DOMICILIO_CLIENTE">Domicilio Cliente</option>
+                        <option value="TRANSFERENCIA">Transferencia</option>
+                    </select>
+                    <label for="d_tipo">Tipo de salida</label>
+                </div>
+
+                <div class="suggest-wrap" @click.away="munOpen = false">
+                    <div class="field" style="margin-bottom:0;">
+                        <input id="d_mun" type="text" name="municipio_destino" x-model="munQuery"
+                            @focus="munOpen = true" @input="munOpen = true" required placeholder=" ">
+                        <label for="d_mun">Municipio destino</label>
+                    </div>
+                    <div class="suggest-list" x-show="munOpen && filterMunicipios(munQuery).length > 0" x-cloak>
+                        <template x-for="m in filterMunicipios(munQuery)" :key="m">
+                            <button type="button" class="suggest-item" @click="munQuery = m; munOpen = false">
+                                <strong x-text="m"></strong>
+                                <span style="font-size:0.74rem;color:var(--text-muted);">Valle de Aburrá</span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="field" style="margin-bottom:0;">
+                    <input id="d_dep" type="text" name="departamento_destino" value="Antioquia" required placeholder=" ">
+                    <label for="d_dep">Departamento</label>
+                </div>
+
+                <div class="field" style="margin-bottom:0;">
+                    <input id="d_dest" type="text" name="destinatario" required placeholder=" ">
+                    <label for="d_dest">Destinatario</label>
+                </div>
+
+                <div class="field" style="margin-bottom:0;">
+                    <input id="d_dir" type="text" name="direccion_destino" required placeholder=" ">
+                    <label for="d_dir">Dirección</label>
+                </div>
+
+                <div class="field" style="margin-bottom:0;">
+                    <input id="d_rem" type="text" name="documento_remision" placeholder=" " class="font-mono">
+                    <label for="d_rem">Remisión / Guía</label>
+                </div>
+            </div>
+
+            <!-- Selector inteligente de seriales con botón + -->
+            <div style="border-top:1px solid var(--border-hairline);padding-top:1rem;">
+                <input type="hidden" name="seriales_texto" :value="seleccionados.map(x => x.serial).join('\n')">
+
+                <div style="display:flex;gap:0.75rem;align-items:center;">
+                    <div class="suggest-wrap" style="flex:1;" @click.away="serOpen = false">
+                        <div class="field" style="margin-bottom:0;">
+                            <input id="d_ser_search" type="text" x-model="serQuery"
+                                @focus="serOpen = true" @input="serOpen = true"
+                                @keydown.enter.prevent="agregarDesdeInput()"
+                                placeholder=" " class="font-mono">
+                            <label for="d_ser_search">Agregar serial (busca por serial, referencia, nombre o ubicación)</label>
+                        </div>
+                        <div class="suggest-list" x-show="serOpen && filterSeriales(serQuery).length > 0" x-cloak>
+                            <template x-for="item in filterSeriales(serQuery)" :key="item.serial">
+                                <button type="button" class="suggest-item" @click="agregarSerial(item)">
+                                    <div style="display:flex;justify-content:space-between;width:100%;">
+                                        <strong class="font-mono" x-text="item.serial"></strong>
+                                        <span class="badge badge-neutral font-mono" x-text="item.ubicacion"></span>
+                                    </div>
+                                    <span style="font-size:0.76rem;color:var(--text-secondary);" x-text="item.referencia + ' · ' + item.nombre"></span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <button type="button" @click="agregarDesdeInput()" class="btn btn-accent" title="Agregar serial" style="min-width:44px;">
+                        <i data-lucide="plus" style="width:18px;height:18px;"></i>
+                    </button>
+                </div>
+
+                <div class="chip-list" x-show="seleccionados.length > 0">
+                    <template x-for="s in seleccionados" :key="s.serial">
+                        <span class="chip">
+                            <span class="font-mono" x-text="s.serial"></span>
+                            <span style="font-weight:400;opacity:0.85;" x-show="s.referencia" x-text="'· ' + s.referencia + ' (' + s.ubicacion + ')'"></span>
+                            <button type="button" @click="quitarSerial(s.serial)" aria-label="Quitar">&times;</button>
+                        </span>
+                    </template>
+                </div>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;">
+                <button type="submit" class="btn btn-primary" :disabled="seleccionados.length === 0">Confirmar Despacho</button>
+            </div>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Tipo</th>
+                        <th>Cobertura</th>
+                        <th>Destino</th>
+                        <th>Destinatario</th>
+                        <th>Unidades</th>
+                        <th>Fecha</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for d in despachos %}
+                    <tr>
+                        <td class="font-mono" style="color:var(--text-muted);">#{{ d.id }}</td>
+                        <td style="font-size:0.8rem;font-weight:600;">{{ d.tipo_salida }}</td>
+                        <td>
+                            <span class="badge {{ 'badge-info' if d.cobertura == 'DENTRO_VALLE_ABURRA' else 'badge-warning' }}">
+                                {{ 'Valle Aburrá' if d.cobertura == 'DENTRO_VALLE_ABURRA' else 'Fuera Valle' }}
+                            </span>
+                        </td>
+                        <td style="font-size:0.82rem;">
+                            <strong>{{ d.municipio_destino }}</strong> · {{ d.direccion_destino }}
+                        </td>
+                        <td style="font-size:0.82rem;">{{ d.destinatario }}</td>
+                        <td class="font-mono">{{ d.movimientos | length }}</td>
+                        <td style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">{{ d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else '' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

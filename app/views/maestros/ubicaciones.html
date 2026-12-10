@@ -1,0 +1,98 @@
+{% extends "layouts/base.html" %}
+{% block title %}Ubicaciones — {{ app_name }}{% endblock %}
+{% block header_title %}Ubicaciones{% endblock %}
+
+{% block header_actions %}
+<a href="/ubicaciones/exportar" class="btn btn-success">
+    <i data-lucide="file-spreadsheet" style="width:15px;height:15px;"></i> Excel
+</a>
+{% endblock %}
+
+{% block content %}
+<div x-data="{ openForm: false, tab: 'individual' }" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div style="display:flex;justify-content:flex-end;">
+        <button type="button" @click="openForm = !openForm" class="btn btn-accent">
+            <i data-lucide="plus" style="width:15px;height:15px;"></i>
+            <span x-text="openForm ? 'Cerrar' : 'Nueva Ubicación'"></span>
+        </button>
+    </div>
+
+    <div x-show="openForm" x-cloak class="card">
+        <div style="display:flex;gap:0.4rem;margin-bottom:1rem;">
+            <button type="button" @click="tab = 'individual'" :class="tab === 'individual' ? 'btn btn-primary' : 'btn btn-ghost'">Individual</button>
+            <button type="button" @click="tab = 'lote'" :class="tab === 'lote' ? 'btn btn-primary' : 'btn btn-ghost'">Generar Lote</button>
+        </div>
+
+        <form x-show="tab === 'individual'" method="post" action="/ubicaciones/crear" class="form-grid" style="align-items:center;">
+            <div class="field" style="margin-bottom:0;">
+                <input id="ub_cod" type="text" name="codigo" required placeholder=" " class="font-mono">
+                <label for="ub_cod">Código</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="ub_m2" type="number" step="0.01" min="0" name="area_m2" value="1.50" required placeholder=" ">
+                <label for="ub_m2">Área m²</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="ub_obs" type="text" name="observacion" placeholder=" ">
+                <label for="ub_obs">Observación</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Guardar</button>
+        </form>
+
+        <form x-show="tab === 'lote'" x-cloak method="post" action="/ubicaciones/lote" class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));align-items:center;">
+            <div class="field" style="margin-bottom:0;"><input type="text" name="cedi" value="90" maxlength="2" required placeholder=" " class="font-mono"><label>CEDI</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="text" name="area" value="01" maxlength="2" required placeholder=" " class="font-mono"><label>Área</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" name="calle_inicio" value="1" min="1" max="99" required placeholder=" "><label>Calle desde</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" name="calle_fin" value="1" min="1" max="99" required placeholder=" "><label>Calle hasta</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" name="modulo_inicio" value="1" min="1" max="99" required placeholder=" "><label>Módulo desde</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" name="modulo_fin" value="3" min="1" max="99" required placeholder=" "><label>Módulo hasta</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" name="lugar_inicio" value="1" min="1" max="99" required placeholder=" "><label>Lugar desde</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" name="lugar_fin" value="4" min="1" max="99" required placeholder=" "><label>Lugar hasta</label></div>
+            <div class="field" style="margin-bottom:0;"><input type="number" step="0.01" min="0" name="area_m2" value="1.50" required placeholder=" "><label>m²</label></div>
+            <button type="submit" class="btn btn-accent">Generar</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Código</th>
+                        <th>Ocupación</th>
+                        <th>Área m²</th>
+                        <th>Activa</th>
+                        <th style="text-align:right;">Acción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for u in ubicaciones %}
+                    {% set ocupados = u.seriales | selectattr("estado", "equalto", "EN_BODEGA") | list | length %}
+                    {% set fid = "ub_form_" ~ u.id %}
+                    <tr>
+                        <td class="font-mono" style="font-weight:600;">{{ u.codigo }}</td>
+                        <td><span class="badge {{ 'badge-info' if ocupados > 0 else 'badge-neutral' }}">{{ ocupados }} uds</span></td>
+                        <td>
+                            <form id="{{ fid }}" method="post" action="/ubicaciones/{{ u.id }}/actualizar"></form>
+                            <input form="{{ fid }}" type="number" step="0.01" min="0" name="area_m2" value="{{ '%.2f'|format(u.area_m2) }}"
+                                class="form-control" style="width:92px;padding:0.32rem 0.5rem;">
+                        </td>
+                        <td>
+                            <label class="switch" title="Activar / Desactivar ubicación">
+                                <input form="{{ fid }}" type="checkbox" name="activa" {{ 'checked' if u.activa else '' }}>
+                                <span class="switch-slider"></span>
+                            </label>
+                        </td>
+                        <td style="text-align:right;">
+                            <button form="{{ fid }}" type="submit" class="btn btn-ghost" style="min-height:32px;padding:0.28rem 0.8rem;font-size:0.78rem;">
+                                Guardar
+                            </button>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

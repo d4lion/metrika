@@ -1,0 +1,66 @@
+{% extends "layouts/base.html" %}
+{% block title %}Cementerio — {{ app_name }}{% endblock %}
+{% block header_title %}Cementerio{% endblock %}
+
+{% block content %}
+<div style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div class="card">
+        <form method="get" action="/cementerio" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;">
+            <div class="field" style="flex:1;min-width:240px;margin-bottom:0;">
+                <input id="q" type="text" name="q" value="{{ q }}" placeholder=" ">
+                <label for="q">Buscar serial, referencia o producto salido</label>
+            </div>
+            <button type="submit" class="btn btn-primary">
+                <i data-lucide="search" style="width:15px;height:15px;"></i> Buscar
+            </button>
+            {% if q %}
+            <a href="/cementerio" class="btn btn-ghost">Limpiar</a>
+            {% endif %}
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Serial</th>
+                        <th>Estado</th>
+                        <th>Referencia</th>
+                        <th>Producto</th>
+                        <th>Destino</th>
+                        <th>Fecha Salida</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in seriales %}
+                    {% set ult_mov = s.movimientos[0] if s.movimientos else None %}
+                    <tr>
+                        <td class="font-mono" style="font-weight:600;">{{ s.serial }}</td>
+                        <td>
+                            <span class="badge {{ 'badge-info' if s.estado == 'DESPACHADO' else 'badge-danger' }}">{{ s.estado }}</span>
+                        </td>
+                        <td class="font-mono" style="font-size:0.8rem;">{{ s.producto.referencia if s.producto else '' }}</td>
+                        <td>{{ s.producto.nombre if s.producto else '' }}</td>
+                        <td style="font-size:0.8rem;">
+                            {% if ult_mov and ult_mov.despacho %}
+                            #{{ ult_mov.despacho.id }} · {{ ult_mov.despacho.municipio_destino }} · {{ ult_mov.despacho.destinatario }}
+                            {% elif ult_mov %}
+                            {{ ult_mov.motivo or ult_mov.tipo_movimiento }}
+                            {% else %}—{% endif %}
+                        </td>
+                        <td style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">{{ s.updated_at.strftime('%Y-%m-%d %H:%M') if s.updated_at else '' }}</td>
+                        <td style="text-align:right;">
+                            <a href="/inventario/serial/{{ s.id }}" style="font-size:0.8rem;font-weight:600;color:var(--accent);text-decoration:none;">
+                                Kardex →
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

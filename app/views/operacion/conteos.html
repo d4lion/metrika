@@ -1,0 +1,78 @@
+{% extends "layouts/base.html" %}
+{% block title %}Inventarios — {{ app_name }}{% endblock %}
+{% block header_title %}Inventarios{% endblock %}
+
+{% block content %}
+<div x-data="{ openForm: false }" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div style="display:flex;justify-content:flex-end;">
+        <button type="button" @click="openForm = !openForm" class="btn btn-accent">
+            <i data-lucide="plus" style="width:15px;height:15px;"></i>
+            <span x-text="openForm ? 'Cerrar' : 'Nueva Jornada'"></span>
+        </button>
+    </div>
+
+    <div x-show="openForm" x-cloak class="card">
+        <form method="post" action="/conteos/crear" class="form-grid" style="align-items:center;">
+            <div class="field" style="margin-bottom:0;">
+                <select id="c_asig" name="asignado_a_id" required>
+                    {% for u in usuarios %}
+                    <option value="{{ u.id }}">{{ u.nombre }}</option>
+                    {% endfor %}
+                </select>
+                <label for="c_asig">Responsable asignado</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="c_obs" type="text" name="observacion" placeholder=" ">
+                <label for="c_obs">Observación</label>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+                <button type="submit" class="btn btn-primary">Iniciar Jornada</button>
+            </div>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Jornada</th>
+                        <th>Asignado a</th>
+                        <th>Estado</th>
+                        <th>Avance</th>
+                        <th>Fecha</th>
+                        <th style="text-align:right;">Acción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for c in conteos %}
+                    {% set total = c.detalles | length %}
+                    {% set listos = c.detalles | rejectattr("estado_item", "equalto", "PENDIENTE") | list | length %}
+                    <tr>
+                        <td style="font-weight:600;">{{ c.titulo }}</td>
+                        <td>{{ c.asignado_a.nombre if c.asignado_a else '' }}</td>
+                        <td>
+                            <span class="badge
+                                {% if c.estado == 'AJUSTADO' %}badge-success
+                                {% elif c.estado == 'EN_PROGRESO' %}badge-info
+                                {% elif c.estado == 'PENDIENTE' %}badge-warning
+                                {% elif c.estado == 'CANCELADO' %}badge-danger
+                                {% else %}badge-neutral{% endif %}">
+                                {{ c.estado }}
+                            </span>
+                        </td>
+                        <td class="font-mono" style="font-size:0.82rem;">{{ listos }} / {{ total }}</td>
+                        <td style="font-size:0.8rem;color:var(--text-muted);">{{ c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '' }}</td>
+                        <td style="text-align:right;">
+                            <a href="/conteos/{{ c.id }}/ejecutar" class="btn btn-ghost" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.78rem;">
+                                {{ 'Ejecutar →' if c.estado in ['PENDIENTE', 'EN_PROGRESO'] else 'Ver →' }}
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

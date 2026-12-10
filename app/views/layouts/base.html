@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{{ app_name }}{% endblock %}</title>
+    <link rel="stylesheet" href="/static/app.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/simple-datatables@9.0.3/dist/style.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/simple-datatables@9.0.3"></script>
+</head>
+<body>
+    <div x-data="{ sidebarOpen: false }" class="app-shell">
+        <aside :class="sidebarOpen ? 'open' : ''" class="sidebar">
+            <div class="sidebar-header">
+                <a href="/" class="brand-link">
+                    <span class="brand-badge">
+                        <i data-lucide="boxes" style="width:18px;height:18px;"></i>
+                    </span>
+                    <span>Metrika <span style="color:#60a5fa;font-weight:400;">WMS</span></span>
+                </a>
+                <button @click="sidebarOpen = false" class="mobile-menu-btn" style="color:#cbd5e1;border-color:#334155;" aria-label="Cerrar menú">
+                    <i data-lucide="x" style="width:18px;height:18px;"></i>
+                </button>
+            </div>
+
+            <nav class="sidebar-nav">
+                <span class="nav-section">Operación</span>
+                <a href="/" class="nav-item {{ 'active' if active_menu == 'dashboard' else '' }}">
+                    <i data-lucide="layout-grid" style="width:16px;height:16px;"></i> Inicio
+                </a>
+                <a href="/conteos" class="nav-item {{ 'active' if active_menu == 'conteos' else '' }}">
+                    <i data-lucide="clipboard-check" style="width:16px;height:16px;"></i> Inventarios
+                </a>
+                <a href="/movimientos" class="nav-item {{ 'active' if active_menu == 'movimientos' else '' }}">
+                    <i data-lucide="arrow-left-right" style="width:16px;height:16px;"></i> Movimientos
+                </a>
+                <a href="/despachos" class="nav-item {{ 'active' if active_menu == 'despachos' else '' }}">
+                    <i data-lucide="truck" style="width:16px;height:16px;"></i> Despachos
+                </a>
+                <a href="/inventario" class="nav-item {{ 'active' if active_menu == 'inventario' else '' }}">
+                    <i data-lucide="search" style="width:16px;height:16px;"></i> Consultar Stock
+                </a>
+                <a href="/kardex" class="nav-item {{ 'active' if active_menu == 'kardex' else '' }}">
+                    <i data-lucide="history" style="width:16px;height:16px;"></i> Kardex
+                </a>
+                <a href="/cementerio" class="nav-item {{ 'active' if active_menu == 'cementerio' else '' }}">
+                    <i data-lucide="archive" style="width:16px;height:16px;"></i> Cementerio
+                </a>
+
+                <span class="nav-section">Catálogo</span>
+                <a href="/ubicaciones" class="nav-item {{ 'active' if active_menu == 'ubicaciones' else '' }}">
+                    <i data-lucide="map-pin" style="width:16px;height:16px;"></i> Ubicaciones
+                </a>
+                <a href="/productos" class="nav-item {{ 'active' if active_menu == 'productos' else '' }}">
+                    <i data-lucide="package" style="width:16px;height:16px;"></i> Productos
+                </a>
+
+                {% if user and user.rol == 'ADMIN' %}
+                <span class="nav-section">Sistema</span>
+                <a href="/usuarios" class="nav-item {{ 'active' if active_menu == 'usuarios' else '' }}">
+                    <i data-lucide="users" style="width:16px;height:16px;"></i> Usuarios
+                </a>
+                {% endif %}
+            </nav>
+
+            {% if user %}
+            <div class="sidebar-footer">
+                <div>
+                    <div style="font-weight:600;color:#ffffff;">{{ user.nombre }}</div>
+                    <div style="color:#94a3b8;">@{{ user.username }} · <span style="color:#60a5fa;">{{ user.rol }}</span></div>
+                </div>
+                <a href="/logout" title="Cerrar sesión" aria-label="Cerrar sesión" style="color:#94a3b8;padding:6px;border-radius:6px;">
+                    <i data-lucide="log-out" style="width:16px;height:16px;"></i>
+                </a>
+            </div>
+            {% endif %}
+        </aside>
+
+        <div class="main-col">
+            <header class="topbar">
+                <div style="display:flex;align-items:center;gap:0.75rem;">
+                    <button @click="sidebarOpen = true" class="mobile-menu-btn" aria-label="Abrir menú">
+                        <i data-lucide="menu" style="width:18px;height:18px;"></i>
+                    </button>
+                    <h1 class="topbar-title">{% block header_title %}Panel WMS{% endblock %}</h1>
+                </div>
+                <div style="display:flex;align-items:center;gap:0.5rem;">
+                    {% block header_actions %}{% endblock %}
+                </div>
+            </header>
+
+            <main class="main-content">
+                {% if flash_ok %}
+                <div x-data="{ show: true }" x-show="show" class="alert alert-ok">
+                    <div style="display:flex;align-items:center;gap:0.5rem;">
+                        <i data-lucide="check-circle-2" style="width:18px;height:18px;flex-shrink:0;"></i>
+                        <span>{{ flash_ok }}</span>
+                    </div>
+                    <button @click="show = false" style="background:none;border:none;cursor:pointer;color:inherit;" aria-label="Cerrar alerta">
+                        <i data-lucide="x" style="width:16px;height:16px;"></i>
+                    </button>
+                </div>
+                {% endif %}
+
+                {% if flash_err %}
+                <div x-data="{ show: true }" x-show="show" class="alert alert-err">
+                    <div style="display:flex;align-items:center;gap:0.5rem;">
+                        <i data-lucide="alert-triangle" style="width:18px;height:18px;flex-shrink:0;"></i>
+                        <span>{{ flash_err }}</span>
+                    </div>
+                    <button @click="show = false" style="background:none;border:none;cursor:pointer;color:inherit;" aria-label="Cerrar alerta">
+                        <i data-lucide="x" style="width:16px;height:16px;"></i>
+                    </button>
+                </div>
+                {% endif %}
+
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

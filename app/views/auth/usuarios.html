@@ -1,0 +1,76 @@
+{% extends "layouts/base.html" %}
+{% block title %}Usuarios — {{ app_name }}{% endblock %}
+{% block header_title %}Usuarios{% endblock %}
+
+{% block content %}
+<div x-data="{ openForm: false }" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div style="display:flex;justify-content:flex-end;">
+        <button type="button" @click="openForm = !openForm" class="btn btn-accent">
+            <i data-lucide="user-plus" style="width:15px;height:15px;"></i>
+            <span x-text="openForm ? 'Cerrar' : 'Nuevo Usuario'"></span>
+        </button>
+    </div>
+
+    <div x-show="openForm" x-cloak class="card">
+        <form method="post" action="/usuarios/crear" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0.85rem;align-items:center;">
+            <div class="field" style="margin-bottom:0;">
+                <input id="u_user" type="text" name="username" required placeholder=" ">
+                <label for="u_user">Usuario</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="u_nom" type="text" name="nombre" required placeholder=" ">
+                <label for="u_nom">Nombre</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <input id="u_pass" type="password" name="password" required minlength="4" placeholder=" ">
+                <label for="u_pass">Contraseña</label>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+                <select id="u_rol" name="rol">
+                    {% for r in roles %}
+                    <option value="{{ r }}">{{ r }}</option>
+                    {% endfor %}
+                </select>
+                <label for="u_rol">Rol</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Crear</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table data-datatable class="wms-table">
+                <thead>
+                    <tr>
+                        <th>Usuario</th>
+                        <th>Nombre</th>
+                        <th>Permisos y Estado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for u in usuarios %}
+                    <tr>
+                        <td style="font-weight:600;">{{ u.username }}</td>
+                        <td>{{ u.nombre }}</td>
+                        <td>
+                            <form method="post" action="/usuarios/{{ u.id }}/actualizar" style="display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem;">
+                                <select name="rol" class="form-control" style="width:auto;padding:0.28rem 0.5rem;font-size:0.8rem;">
+                                    {% for r in roles %}
+                                    <option value="{{ r }}" {{ 'selected' if u.rol == r else '' }}>{{ r }}</option>
+                                    {% endfor %}
+                                </select>
+                                <label style="display:inline-flex;align-items:center;gap:0.25rem;font-size:0.8rem;">
+                                    <input type="checkbox" name="activo" {{ 'checked' if u.activo else '' }}> Activo
+                                </label>
+                                <input type="password" name="nueva_password" placeholder="Nueva clave" class="form-control" style="width:120px;padding:0.28rem 0.5rem;font-size:0.8rem;">
+                                <button type="submit" class="btn btn-ghost" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.78rem;">Guardar</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
