@@ -2,16 +2,26 @@
 {% block title %}Productos — {{ app_name }}{% endblock %}
 {% block header_title %}Productos{% endblock %}
 
+{% block header_actions %}
+<a href="/productos/plantilla" class="btn btn-ghost">
+    <i data-lucide="download" style="width:15px;height:15px;"></i> Plantilla Excel
+</a>
+{% endblock %}
+
 {% block content %}
-<div x-data="{ openForm: false }" style="display:flex;flex-direction:column;gap:1.25rem;">
-    <div style="display:flex;justify-content:flex-end;">
-        <button type="button" @click="openForm = !openForm" class="btn btn-accent">
+<div x-data="{ panel: '' }" style="display:flex;flex-direction:column;gap:1.25rem;">
+    <div style="display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap;">
+        <button type="button" @click="panel = (panel === 'bulk' ? '' : 'bulk')" class="btn btn-success">
+            <i data-lucide="file-spreadsheet" style="width:15px;height:15px;"></i>
+            <span x-text="panel === 'bulk' ? 'Cerrar' : 'Importar Excel'"></span>
+        </button>
+        <button type="button" @click="panel = (panel === 'nuevo' ? '' : 'nuevo')" class="btn btn-accent">
             <i data-lucide="plus" style="width:15px;height:15px;"></i>
-            <span x-text="openForm ? 'Cerrar' : 'Nuevo Producto'"></span>
+            <span x-text="panel === 'nuevo' ? 'Cerrar' : 'Nuevo Producto'"></span>
         </button>
     </div>
 
-    <div x-show="openForm" x-cloak class="card">
+    <div x-show="panel === 'nuevo'" x-cloak class="card">
         <form method="post" action="/productos/crear" class="form-grid" style="align-items:center;">
             <div class="field" style="margin-bottom:0;">
                 <input id="p_ref" type="text" name="referencia" required placeholder=" " class="font-mono">
@@ -34,6 +44,16 @@
                 <label for="p_desc">Descripción</label>
             </div>
             <button type="submit" class="btn btn-primary">Guardar</button>
+        </form>
+    </div>
+
+    <div x-show="panel === 'bulk'" x-cloak class="card">
+        <form method="post" action="/productos/importar" enctype="multipart/form-data" style="display:flex;flex-wrap:wrap;gap:0.85rem;align-items:center;justify-content:space-between;">
+            <div style="flex:1;min-width:240px;">
+                <label class="form-label" for="p_xlsx">Archivo Excel (.xlsx) con columnas: referencia, nombre, tipo, descripcion</label>
+                <input id="p_xlsx" type="file" name="archivo" accept=".xlsx" required class="form-control">
+            </div>
+            <button type="submit" class="btn btn-success" style="min-height:44px;">Subir e Importar</button>
         </form>
     </div>
 

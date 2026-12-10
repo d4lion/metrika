@@ -48,7 +48,7 @@ def db_session():
 
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     db = TestingSessionLocal()
-    seed_initial_data(db, load_inventory_baseline=False)
+    seed_initial_data(db)
     try:
         yield db
     finally:
@@ -58,18 +58,74 @@ def db_session():
             os.remove(TEST_DB_PATH)
 
 
-def test_seed_lagobo_baseline_real(db_session):
-    seed_initial_data(db_session, load_inventory_baseline=True)
+def test_produccion_sin_seed_y_bulk_productos_excel(db_session):
+    from io import BytesIO
+    from openpyxl import Workbook
 
+    # En producción no se cargan productos, ubicaciones ni seriales de prueba automáticamente
     admin = db_session.query(User).filter(User.username == "admin").first()
     assert admin is not None and admin.id == 1
+    assert db_session.query(Producto).count() == 0
+    assert db_session.query(Ubicacion).count() == 0
+    assert db_session.query(SerialInventario).count() == 0
 
-    # Debe cargar productos, ubicaciones de 12 dígitos y seriales reales con apóstrofes
-    assert db_session.query(Producto).count() >= 15
-    assert db_session.query(SerialInventario).count() >= 100
-    assert find_ubicacion_by_codigo(db_session, "9002040501--02") is not None
-    assert find_ubicacion_by_codigo(db_session, "900204050102") is not None
-    assert db_session.query(SerialInventario).filter(SerialInventario.serial == "260119'00138").first() is not None
+    def _override_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        client = TestClient(app)
+        client.post("/login", data={"username": "admin", "password": "admin123"}, follow_redirects=False)
+
+        tpl = client.get("/productos/plantilla")
+        assert tpl.status_code == 200 and "spreadsheetml" in tpl.headers["content-type"]
+
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["referencia", "nombre", "tipo", "descripcion"])
+        ws.append(["REF-BULK-1", "NEVERA CHALLENGER 300L", "", "De prueba"])
+        ws.append(["REF-BULK-2", "LAVADORA LG 15KG", "LAVADORA", ""])
+        ws.append(["REF-BULK-1", "DUPLICADA", "", ""])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        res = client.post(
+            "/productos/importar",
+            files={"archivo": ("productos.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            follow_redirects=True,
+        )
+        assert res.status_code == 200
+        assert "2 productos creados" in res.text
+        p1 = db_session.query(Producto).filter(Producto.referencia == "REF-BULK-1").first()
+        p2 = db_session.query(Producto).filter(Producto.referencia == "REF-BULK-2").first()
+        assert p1 is not None and p1.tipo == "NEVERA"
+        assert p2 is not None and p2.tipo == "LAVADORA"
+
+        # Crear ubicación y probar entrada masiva de seriales por Excel
+        crear_ubicacion(db_session, "9001010101--01", area_m2=1.5)
+        tpl_ent = client.get("/movimientos/entrada-masiva/plantilla")
+        assert tpl_ent.status_code == 200 and "spreadsheetml" in tpl_ent.headers["content-type"]
+
+        wb2 = Workbook()
+        ws2 = wb2.active
+        ws2.append(["serial", "referencia", "ubicacion", "motivo"])
+        ws2.append(["SN-MAS-1", "REF-BULK-1", "9001010101--01", "Migración"])
+        ws2.append(["SN-MAS-2", "REF-BULK-2", "900101010101", "Migración sin guiones"])
+        buf2 = BytesIO()
+        wb2.save(buf2)
+        buf2.seek(0)
+
+        res_ent = client.post(
+            "/movimientos/entrada-masiva",
+            files={"archivo": ("entradas.xlsx", buf2.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            follow_redirects=True,
+        )
+        assert res_ent.status_code == 200
+        assert "2 unidades ingresadas" in res_ent.text
+        assert db_session.query(SerialInventario).filter(SerialInventario.estado == "EN_BODEGA").count() == 2
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_ubicaciones_10_y_12_digitos_y_multiples_seriales(db_session):
@@ -77,6 +133,7 @@ def test_ubicaciones_10_y_12_digitos_y_multiples_seriales(db_session):
     u2 = crear_ubicacion(db_session, "900204050102", area_m2=3.0)
     assert u1.codigo == "90010101--01"
     assert u2.codigo == "9002040501--02"
+    assert u2.cedi == "90" and u2.area == "02" and u2.calle == "04" and u2.modulo == "05" and u2.nivel == "01" and u2.lugar == "02"
     assert find_ubicacion_by_codigo(db_session, "9001010101").id == u1.id
     assert find_ubicacion_by_codigo(db_session, "9002040501--02").id == u2.id
 
@@ -243,6 +300,12 @@ def test_consulta_inventario_kardex_y_cementerio(db_session):
         assert "SN-SALE" in cem.text
         assert "Medellín" in cem.text
 
+        # Despachos: contiene el producto enviado en el detalle JSON sin romper atributos
+        desp_page = client.get("/despachos")
+        assert desp_page.status_code == 200
+        assert "SN-SALE" in desp_page.text
+        assert "verDetalle(1)" in desp_page.text
+
         # Kardex por referencia y por serial: conserva ambos movimientos
         kardex_ref = client.get("/kardex?tipo=referencia&q=REF-99")
         assert kardex_ref.status_code == 200
@@ -320,26 +383,44 @@ def test_conteo_ruteado_reubicacion_y_estados_cierre(db_session):
         assert "Jornada #4" in r_create.text
         assert "90010101--01" in r_create.text
         assert "90010101--02" in r_create.text
+        assert "jornadaApp()" in r_create.text
 
-        # Filtro de tramo Desde -> Hasta (solo 90010101--02)
-        r_tramo = client.get("/conteos/4/ejecutar?desde=9001010102&hasta=9001010102")
-        assert r_tramo.status_code == 200
-        assert "ubic-9001010102" in r_tramo.text
-        assert "ubic-9001010101" not in r_tramo.text
-
-        # Marcar SN-C1 como FALTANTE en u1 y luego moverlo a u2 con mover_ahora=1
-        r_move = client.post(
+        # Escaneo JSON: confirmado y luego duplicado
+        r_scan1 = client.post(
             "/conteos/4/escanear",
-            data={
-                "ubicacion_id": str(u2.id),
-                "orden_ruta": "2",
-                "serial": "SN-C1",
-                "mover_ahora": "1",
-            },
-            follow_redirects=True,
+            headers={"X-Requested-With": "fetch"},
+            data={"ubicacion_id": str(u1.id), "orden_ruta": "1", "serial": "SN-C1"},
         )
-        assert r_move.status_code == 200
-        s1 = db_session.query(SerialInventario).filter(SerialInventario.serial == "SN-C1").first()
-        assert s1.ubicacion_id == u2.id
+        assert r_scan1.status_code == 200 and r_scan1.json()["outcome"] == "confirmed"
+
+        r_dup = client.post(
+            "/conteos/4/escanear",
+            headers={"X-Requested-With": "fetch"},
+            data={"ubicacion_id": str(u1.id), "orden_ruta": "1", "serial": "SN-C1"},
+        )
+        assert r_dup.status_code == 200 and r_dup.json()["outcome"] == "duplicate"
+
+        # Escaneo JSON: serial de otra ubicación -> relocate_prompt
+        r_rel = client.post(
+            "/conteos/4/escanear",
+            headers={"X-Requested-With": "fetch"},
+            data={"ubicacion_id": str(u1.id), "orden_ruta": "1", "serial": "SN-C3"},
+        )
+        assert r_rel.status_code == 200 and r_rel.json()["outcome"] == "relocate_prompt"
+
+        # Escaneo JSON: serial inexistente -> error 400 (no permite sobrantes sin producto)
+        r_sur = client.post(
+            "/conteos/4/escanear",
+            headers={"X-Requested-With": "fetch"},
+            data={"ubicacion_id": str(u1.id), "orden_ruta": "1", "serial": "SN-INEXISTENTE-999"},
+        )
+        assert r_sur.status_code == 400 and r_sur.json()["outcome"] == "error"
+
+        # Confirmar grupo por referencia en u1 (confirma SN-C2)
+        r_grp = client.post(
+            "/conteos/4/confirmar-grupo",
+            data={"ubicacion_id": str(u1.id), "referencia": "REF-CONTEO"},
+        )
+        assert r_grp.status_code == 200 and len(r_grp.json()["updated_ids"]) == 1
     finally:
         app.dependency_overrides.clear()
